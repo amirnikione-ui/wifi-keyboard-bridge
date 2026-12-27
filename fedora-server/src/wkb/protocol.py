@@ -88,9 +88,42 @@ def parse_input_event(obj: dict[str, Any]) -> tuple:
                 raise ProtocolError("invalid input_mode")
             return ("setting", "input_mode", value)
         raise ProtocolError("unknown setting")
+    if kind == "move":
+        dx, dy = obj.get("dx"), obj.get("dy")
+        if isinstance(dx, bool) or isinstance(dy, bool):
+            raise ProtocolError("invalid move")
+        if not isinstance(dx, int) or not isinstance(dy, int):
+            raise ProtocolError("invalid move")
+        if abs(dx) > 3000 or abs(dy) > 3000:
+            raise ProtocolError("move too large")
+        return ("move", dx, dy)
+    if kind == "scroll":
+        dy = obj.get("dy", 0)
+        dx = obj.get("dx", 0)
+        if isinstance(dx, bool) or isinstance(dy, bool) or not isinstance(dx, int) or not isinstance(dy, int):
+            raise ProtocolError("invalid scroll")
+        if abs(dx) > 50 or abs(dy) > 50:
+            raise ProtocolError("scroll too large")
+        return ("scroll", dy, dx)
+    if kind == "click":
+        return ("click", _mouse_button(obj.get("b")))
+    if kind == "button":
+        down = obj.get("down")
+        if not isinstance(down, bool):
+            raise ProtocolError("invalid button state")
+        return ("button", _mouse_button(obj.get("b")), down)
     if kind == "ping":
         return ("ping",)
     raise ProtocolError("unknown message type")
+
+
+MOUSE_BUTTONS = ("left", "right", "middle")
+
+
+def _mouse_button(name: Any) -> str:
+    if not isinstance(name, str) or name not in MOUSE_BUTTONS:
+        raise ProtocolError("unknown mouse button")
+    return name
 
 
 def reduce_ops(ops: list[tuple]) -> list[tuple]:
@@ -123,6 +156,16 @@ def reduce_ops(ops: list[tuple]) -> list[tuple]:
                     out[-1] = ("back", out[-1][1] + remaining)
                 else:
                     out.append(("back", remaining))
+        elif op[0] == "move":
+            if out and out[-1][0] == "move":
+                out[-1] = ("move", out[-1][1] + op[1], out[-1][2] + op[2])
+            else:
+                out.append(op)
+        elif op[0] == "scroll":
+            if out and out[-1][0] == "scroll":
+                out[-1] = ("scroll", out[-1][1] + op[1], out[-1][2] + op[2])
+            else:
+                out.append(op)
         else:
             out.append(op)
     return out

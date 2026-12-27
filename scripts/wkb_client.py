@@ -156,6 +156,25 @@ class BridgeClient:
     def set_input_mode(self, mode: str) -> None:
         self._write({"t": "setting", "key": "input_mode", "value": mode})
 
+    def send_move(self, dx: int, dy: int) -> None:
+        self._write({"t": "move", "dx": dx, "dy": dy})
+
+    def send_scroll(self, dy: int, dx: int = 0) -> None:
+        self._write({"t": "scroll", "dy": dy, "dx": dx})
+
+    def send_click(self, button: str = "left") -> None:
+        self._write({"t": "click", "b": button})
+
+    def send_button(self, button: str, down: bool) -> None:
+        self._write({"t": "button", "b": button, "down": down})
+
+    def send_file(self, name: str, mime: str, data: bytes, chunk_size: int = 32 * 1024) -> None:
+        self._write({"t": "file", "n": name, "m": mime, "s": len(data)})
+        for offset in range(0, len(data), chunk_size):
+            chunk = data[offset : offset + chunk_size]
+            self._write({"t": "fchunk", "d": base64.b64encode(chunk).decode("ascii")})
+        self._write({"t": "fend"})
+
     def ping(self) -> float:
         start = time.monotonic()
         self._write({"t": "ping"})

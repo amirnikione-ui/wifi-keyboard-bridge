@@ -1,5 +1,10 @@
 package ir.wkb.bridge.ui
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -25,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
@@ -47,17 +53,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -70,9 +79,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ir.wkb.bridge.core.BridgeClient
 import ir.wkb.bridge.core.ConnectionState
 import ir.wkb.bridge.core.LinkStats
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun KeyboardScreen(
@@ -83,6 +98,11 @@ fun KeyboardScreen(
     onSendKey: (String, List<String>) -> Unit,
     onDisconnect: () -> Unit,
     onOpenSettings: () -> Unit,
+    onSendMove: (Int, Int) -> Unit = { _, _ -> },
+    onSendScroll: (Int, Int) -> Unit = { _, _ -> },
+    onSendClick: (String) -> Unit = {},
+    onSendButton: (String, Boolean) -> Unit = { _, _ -> },
+    onSendFile: (String, String, ByteArray) -> Unit = { _, _, _ -> },
 ) {
     val strings = LocalStrings.current
     val haptics = LocalHapticFeedback.current
@@ -103,6 +123,23 @@ fun KeyboardScreen(
 
     val connected = state is ConnectionState.Connected
     val preview = field.text.takeLast(70)
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var attachError by remember { mutableStateOf("") }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val picked = withContext(Dispatchers.IO) { readPickedFile(context, uri) }
+                if (picked == null) {
+                    attachError = strings.attachTooBig
+                } else {
+                    attachError = ""
+                    onSendFile(picked.first, picked.second, picked.third)
+                }
+            }
+        }
+    }
 
     fun mods(): List<String> = buildList {
         if (ctrl) add("ctrl")
@@ -293,29 +330,41 @@ fun KeyboardScreen(
                         .fillMaxWidth()
                         .padding(top = 4.dp),
                 ) {
-                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                        if (field.text.isEmpty()) {
-                            Text(
-                                strings.liveHint,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Row(
+                        modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(modifier = Modifier.weight(1f).padding(vertical = 6.dp)) {
+                            if (field.text.isEmpty()) {
+                                Text(
+                                    strings.liveHint,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            BasicTextField(
+                                value = field,
+                                onValueChange = ::onFieldChange,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focusRequester),
+                                textStyle = TextStyle(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.None),
+                                maxLines = 5,
                             )
                         }
-                        BasicTextField(
-                            value = field,
-                            onValueChange = ::onFieldChange,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(focusRequester),
-                            textStyle = TextStyle(
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.None),
-                            maxLines = 5,
-                        )
+                        IconButton(onClick = { filePicker.launch(arrayOf("*/*")) }) {
+                            Icon(
+                                Icons.Rounded.AttachFile,
+                                contentDescription = strings.attach,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
                 Text(
@@ -324,8 +373,26 @@ fun KeyboardScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp),
                 )
+                if (attachError.isNotEmpty()) {
+                    Text(
+                        attachError,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp),
+                    )
+                }
 
-                Spacer(Modifier.weight(1f))
+                // Touchpad: the empty middle of the live tab drives the laptop pointer.
+                TrackpadArea(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(vertical = 8.dp),
+                    onMove = onSendMove,
+                    onScroll = onSendScroll,
+                    onClick = onSendClick,
+                    onClickButton = onSendButton,
+                )
 
                 Ltr {
                     Row(
@@ -697,4 +764,199 @@ fun LongTextSheet(onDismiss: () -> Unit, onSend: (String, Boolean) -> Unit) {
             }
         }
     }
+}
+
+// ------------------------------------------------------------------ touchpad
+
+private const val POINTER_SCALE = 1.6f
+private const val SCROLL_STEP = 14f
+
+/**
+ * The middle of the live-typing tab doubles as a laptop touchpad:
+ * drag with one finger to move the pointer, tap for a left click,
+ * drag/scroll with two fingers and two-finger tap for a right click.
+ */
+@Composable
+private fun TrackpadArea(
+    modifier: Modifier = Modifier,
+    onMove: (Int, Int) -> Unit,
+    onScroll: (Int, Int) -> Unit,
+    onClick: (String) -> Unit,
+    onClickButton: (String, Boolean) -> Unit,
+) {
+    val strings = LocalStrings.current
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = modifier,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        var mode = 0 // 0 idle, 1 pointer drag, 2 two-finger scroll
+                        var moved = 0f
+                        var lastCentroid = Offset.Zero
+                        var scrollAcc = 0f
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.changes.any { it.isConsumed }) {
+                                mode = 0
+                                continue
+                            }
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) {
+                                if (mode == 1 && moved < 12f) onClick("left")
+                                if (mode == 2 && moved < 24f) onClick("right")
+                                mode = 0
+                                moved = 0f
+                                continue
+                            }
+                            val centroid = pressed.fold(Offset.Zero) { acc, c -> acc + c.position } /
+                                pressed.size.toFloat()
+                            if (mode == 0) {
+                                mode = if (pressed.size >= 2) 2 else 1
+                                lastCentroid = centroid
+                                moved = 0f
+                                scrollAcc = 0f
+                                continue
+                            }
+                            if (mode == 1 && pressed.size == 1) {
+                                val delta = centroid - lastCentroid
+                                lastCentroid = centroid
+                                moved += delta.getDistance()
+                                if (delta != Offset.Zero) {
+                                    onMove(
+                                        (delta.x * POINTER_SCALE).roundToInt(),
+                                        (delta.y * POINTER_SCALE).roundToInt(),
+                                    )
+                                }
+                            } else if (mode == 2) {
+                                val dy = centroid.y - lastCentroid.y
+                                lastCentroid = centroid
+                                moved += abs(dy)
+                                scrollAcc += dy
+                                while (abs(scrollAcc) >= SCROLL_STEP) {
+                                    val dir = if (scrollAcc > 0) 1 else -1
+                                    onScroll(dir, 0)
+                                    scrollAcc -= dir * SCROLL_STEP
+                                }
+                            }
+                        }
+                    }
+                },
+        ) {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    strings.trackpadHint,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = { onClick("left") },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(strings.mouseLeft, fontSize = 12.sp)
+                }
+                FilledTonalButton(
+                    onClick = { onClick("right") },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(strings.mouseRight, fontSize = 12.sp)
+                }
+                HoldButton(
+                    label = strings.mouseDrag,
+                    modifier = Modifier.weight(1f),
+                    onDown = { onClickButton("left", true) },
+                    onUp = { onClickButton("left", false) },
+                )
+            }
+        }
+    }
+}
+
+/** A button that holds the mouse button down while the finger stays on it. */
+@Composable
+private fun HoldButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    onDown: () -> Unit,
+    onUp: () -> Unit,
+) {
+    var pressed by remember { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (pressed) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.secondaryContainer
+        },
+        modifier = modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                pressed = true
+                onDown()
+                waitForUpOrCancellation()
+                pressed = false
+                onUp()
+            }
+        },
+    ) {
+        Box(
+            modifier = Modifier.padding(vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (pressed) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                },
+            )
+        }
+    }
+}
+
+// ------------------------------------------------------------ file attachment
+
+/** Reads the picked document, refusing anything above the upload limit. */
+private fun readPickedFile(context: Context, uri: Uri): Triple<String, String, ByteArray>? {
+    val resolver = context.contentResolver
+    val mime = resolver.getType(uri) ?: "application/octet-stream"
+    var name = "file"
+    runCatching {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) name = cursor.getString(0) ?: name
+        }
+    }
+    val input = runCatching { resolver.openInputStream(uri) }.getOrNull() ?: return null
+    val buffer = java.io.ByteArrayOutputStream()
+    val chunk = ByteArray(64 * 1024)
+    input.use { stream ->
+        while (true) {
+            val read = stream.read(chunk)
+            if (read < 0) break
+            if (buffer.size() + read > BridgeClient.MAX_FILE_BYTES) return null
+            buffer.write(chunk, 0, read)
+        }
+    }
+    val bytes = buffer.toByteArray()
+    if (bytes.isEmpty()) return null
+    return Triple(name, mime, bytes)
 }

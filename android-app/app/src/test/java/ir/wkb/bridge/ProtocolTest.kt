@@ -70,6 +70,36 @@ class ProtocolTest {
     }
 
     @Test
+    fun mouseAndFileMessages() {
+        val move = org.json.JSONObject(Protocol.move(3, -4))
+        assertEquals("move", move.getString("t"))
+        assertEquals(3, move.getInt("dx"))
+        assertEquals(-4, move.getInt("dy"))
+
+        val scroll = org.json.JSONObject(Protocol.scroll(2))
+        assertEquals("scroll", scroll.getString("t"))
+        assertEquals(2, scroll.getInt("dy"))
+
+        val click = org.json.JSONObject(Protocol.click("right"))
+        assertEquals("click", click.getString("t"))
+        assertEquals("right", click.getString("b"))
+
+        val drag = org.json.JSONObject(Protocol.button("left", true))
+        assertEquals("button", drag.getString("t"))
+        assertEquals("left", drag.getString("b"))
+        assertTrue(drag.getBoolean("down"))
+
+        val start = org.json.JSONObject(Protocol.fileStart("a.png", "image/png", 73))
+        assertEquals("file", start.getString("t"))
+        assertEquals("a.png", start.getString("n"))
+        assertEquals("image/png", start.getString("m"))
+        assertEquals(73, start.getInt("s"))
+
+        assertEquals("fchunk", org.json.JSONObject(Protocol.fileChunk("AQID")).getString("t"))
+        assertEquals("fend", org.json.JSONObject(Protocol.fileEnd()).getString("t"))
+    }
+
+    @Test
     fun chunkingPreservesTextAndOrder() {
         val text = "a".repeat(5) + "سلام".repeat(5000) + "z"
         val chunks = Protocol.chunkText(text, 1000)

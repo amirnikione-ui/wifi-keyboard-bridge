@@ -22,6 +22,7 @@ import java.io.BufferedWriter
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.text.SimpleDateFormat
+import java.util.Base64
 import java.util.Date
 import java.util.Locale
 import javax.net.ssl.SSLSocket
@@ -456,6 +457,38 @@ class BridgeClient(private val context: Context) {
         return ok
     }
 
+    fun sendMove(dx: Int, dy: Int): Boolean {
+        if (dx == 0 && dy == 0) return false
+        return writeRaw(Protocol.move(dx.coerceIn(-3000, 3000), dy.coerceIn(-3000, 3000)))
+    }
+
+    fun sendScroll(dy: Int, dx: Int = 0): Boolean {
+        if (dx == 0 && dy == 0) return false
+        return writeRaw(Protocol.scroll(dy.coerceIn(-50, 50), dx.coerceIn(-50, 50)))
+    }
+
+    fun sendClick(button: String = "left"): Boolean = writeRaw(Protocol.click(button))
+
+    fun sendButton(button: String, down: Boolean): Boolean = writeRaw(Protocol.button(button, down))
+
+    /** Uploads a photo/file; the laptop puts it on the clipboard and pastes it. */
+    fun sendFile(name: String, mime: String, data: ByteArray): Boolean {
+        if (data.isEmpty() || data.size > MAX_FILE_BYTES || session == null) return false
+        val chunks = ArrayList<String>((data.size / FILE_CHUNK_BYTES) + 3)
+        chunks.add(Protocol.fileStart(name.ifBlank { "file" }, mime.ifBlank { "application/octet-stream" }, data.size))
+        var offset = 0
+        while (offset < data.size) {
+            val end = minOf(offset + FILE_CHUNK_BYTES, data.size)
+            chunks.add(Protocol.fileChunk(Base64.getEncoder().encodeToString(data.copyOfRange(offset, end))))
+            offset = end
+        }
+        chunks.add(Protocol.fileEnd())
+        var ok = true
+        for (line in chunks) ok = outbox.trySend(line).isSuccess && ok
+        if (ok) _stats.update { it.copy(keysSent = it.keysSent + 1) }
+        return ok
+    }
+
     // ------------------------------------------------------------- handshake io
 
     private fun readMessage(reader: BufferedReader): ServerMessage? {
@@ -479,5 +512,7 @@ class BridgeClient(private val context: Context) {
 
     companion object {
         private const val TAG = "WkbClient"
+        const val MAX_FILE_BYTES = 8 * 1024 * 1024
+        private const val FILE_CHUNK_BYTES = 32 * 1024
     }
 }

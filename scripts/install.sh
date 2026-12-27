@@ -151,7 +151,9 @@ if [ -n "$PACKAGING_DIR" ] && [ -f "$PACKAGING_DIR/$SERVICE_NAME" ]; then
     fi
   fi
   if [ "$AUTOSTART" = "yes" ]; then
-    systemctl --user enable --now "$SERVICE_NAME" 2>/dev/null || warn "could not start the user service now"
+    systemctl --user enable "$SERVICE_NAME" 2>/dev/null || warn "could not enable the user service"
+    # Restart, so an already running server picks up the freshly installed code.
+    systemctl --user restart "$SERVICE_NAME" 2>/dev/null || warn "could not start the user service now"
     ok "Auto-start enabled (systemctl --user status $SERVICE_NAME)"
   else
     systemctl --user disable "$SERVICE_NAME" >/dev/null 2>&1 || true

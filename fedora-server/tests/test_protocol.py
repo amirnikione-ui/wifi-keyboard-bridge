@@ -49,6 +49,30 @@ class ProtocolTests(unittest.TestCase):
         with self.assertRaises(protocol.ProtocolError):
             protocol.parse_input_event({"t": "setting", "key": "other", "value": "x"})
 
+    def test_parse_mouse(self):
+        self.assertEqual(protocol.parse_input_event({"t": "move", "dx": 4, "dy": -2}), ("move", 4, -2))
+        self.assertEqual(protocol.parse_input_event({"t": "scroll", "dy": -1}), ("scroll", -1, 0))
+        self.assertEqual(protocol.parse_input_event({"t": "click", "b": "left"}), ("click", "left"))
+        self.assertEqual(
+            protocol.parse_input_event({"t": "button", "b": "right", "down": True}), ("button", "right", True)
+        )
+        for bad in (
+            {"t": "move", "dx": 9999, "dy": 0},
+            {"t": "move", "dx": "5", "dy": 0},
+            {"t": "click", "b": "thumb"},
+            {"t": "button", "b": "left", "down": "yes"},
+            {"t": "scroll", "dy": 500},
+        ):
+            with self.assertRaises(protocol.ProtocolError):
+                protocol.parse_input_event(bad)
+
+    def test_reduce_mouse_merges_moves(self):
+        ops = [("move", 3, 4), ("move", -1, 2), ("click", "left"), ("move", 5, 5)]
+        self.assertEqual(
+            protocol.reduce_ops(ops),
+            [("move", 2, 6), ("click", "left"), ("move", 5, 5)],
+        )
+
     def test_unknown_message(self):
         with self.assertRaises(protocol.ProtocolError):
             protocol.parse_input_event({"t": "exec", "cmd": "rm -rf /"})

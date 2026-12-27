@@ -8,6 +8,7 @@ import contextlib
 import json
 import os
 import queue
+import re
 import secrets
 import socket
 import ssl
@@ -21,9 +22,12 @@ from .config import INPUT_MODES, Config, save_config
 from .devices import DeviceStore
 from .injector import Injector
 from .pairing import PairingCode
-from .paths import control_socket
+from .paths import control_socket, uploads_dir
 
 EventCallback = Callable[[str, dict], None]
+
+MAX_FILE_BYTES = 8 * 1024 * 1024
+_SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 class BridgeServer:
@@ -375,6 +379,7 @@ class BridgeServer:
         frames: dict[str, int],
     ) -> str:
         idle = max(15, int(self.config.idle_timeout_seconds))
+        upload: dict = {}
         while True:
             try:
                 line = await asyncio.wait_for(reader.readline(), timeout=idle)
@@ -388,6 +393,13 @@ class BridgeServer:
                 return "frame-too-large"
             try:
                 msg = protocol.decode(line)
+                kind = msg.get("t") if isinstance(msg, dict) else None
+                if kind in ("file", "fchunk", "fend"):
+                    frames[str(kind)] = frames.get(str(kind), 0) + 1
+                    op = self._file_frame(str(kind), msg, upload)
+                    if op is not None:
+                        self._op_queue.put(op)
+                    continue
                 op = protocol.parse_input_event(msg)
             except protocol.ProtocolError as exc:
                 frames["bad_request"] = frames.get("bad_request", 0) + 1
@@ -400,6 +412,43 @@ class BridgeServer:
                     await self._send(writer, {"t": "pong"})
                 continue
             self._op_queue.put(op)
+
+    def _file_frame(self, kind: str, msg: dict, upload: dict) -> tuple | None:
+        """Assemble a file pushed by the phone (start / chunks / end)."""
+        if kind == "file":
+            upload.clear()
+            raw_name = str(msg.get("n") or "file")
+            name = _SAFE_NAME.sub("_", raw_name).strip("._")[:80] or "file"
+            mime = str(msg.get("m") or "application/octet-stream")[:80]
+            size = msg.get("s")
+            if isinstance(size, bool) or not isinstance(size, int) or not (0 < size <= MAX_FILE_BYTES):
+                raise protocol.ProtocolError("invalid file size")
+            upload.update({"name": name, "mime": mime, "size": size, "buf": bytearray()})
+            return None
+        if kind == "fchunk":
+            if "size" not in upload:
+                raise protocol.ProtocolError("no upload started")
+            data = msg.get("d")
+            if not isinstance(data, str) or len(data) > 100_000:
+                raise protocol.ProtocolError("invalid chunk")
+            try:
+                raw = base64.b64decode(data, validate=True)
+            except ValueError as exc:
+                raise protocol.ProtocolError("invalid chunk encoding") from exc
+            if len(upload["buf"]) + len(raw) > upload["size"]:
+                raise protocol.ProtocolError("file too large")
+            upload["buf"].extend(raw)
+            return None
+        if "size" not in upload:
+            raise protocol.ProtocolError("no upload started")
+        name, mime = upload["name"], upload["mime"]
+        expected, buf = upload["size"], upload["buf"]
+        upload.clear()
+        if len(buf) != expected:
+            raise protocol.ProtocolError("incomplete file")
+        target = uploads_dir() / f"{int(time.time())}-{name}"
+        target.write_bytes(bytes(buf))
+        return ("file", str(target), mime)
 
     # -- control socket ------------------------------------------------------
     def _close_device_sessions(self, device_id: str) -> int:

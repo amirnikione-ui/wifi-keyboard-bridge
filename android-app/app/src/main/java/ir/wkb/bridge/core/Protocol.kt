@@ -41,6 +41,26 @@ object Protocol {
 
     fun ping(): String = JSONObject().put("t", "ping").toString()
 
+    fun move(dx: Int, dy: Int): String =
+        JSONObject().put("t", "move").put("dx", dx).put("dy", dy).toString()
+
+    fun scroll(dy: Int, dx: Int = 0): String =
+        JSONObject().put("t", "scroll").put("dy", dy).put("dx", dx).toString()
+
+    fun click(button: String = "left"): String =
+        JSONObject().put("t", "click").put("b", button).toString()
+
+    fun button(button: String, down: Boolean): String =
+        JSONObject().put("t", "button").put("b", button).put("down", down).toString()
+
+    fun fileStart(name: String, mime: String, size: Int): String =
+        JSONObject().put("t", "file").put("n", name).put("m", mime).put("s", size).toString()
+
+    fun fileChunk(base64: String): String =
+        JSONObject().put("t", "fchunk").put("d", base64).toString()
+
+    fun fileEnd(): String = JSONObject().put("t", "fend").toString()
+
     fun pair(code: String, deviceName: String): String =
         JSONObject().put("t", "pair").put("code", code).put("name", deviceName).toString()
 

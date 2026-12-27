@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.1.4 — touchpad and photo/file attachment
+
+### Added
+- **Touchpad:** the empty middle of the «تایپ زنده» tab is now a laptop
+  touchpad — drag with one finger to move the pointer, tap for a left click,
+  drag with two fingers to scroll, two-finger tap for a right click. Buttons at
+  the bottom give explicit left/right click and a hold-to-drag button. The
+  server creates a second virtual uinput device (`WiFi Keyboard Bridge Pointer`)
+  with REL_X/REL_Y/REL_WHEEL and BTN_LEFT/RIGHT/MIDDLE.
+- **Attach photos and files:** a paperclip button next to the live text field
+  opens the Android file picker. The file is uploaded over the same TLS session
+  (`file` / `fchunk` / `fend` frames, 32 KB chunks, 8 MB limit), saved under
+  `~/.cache/wifi-keyboard-bridge/files/`, put on the laptop clipboard (images as
+  `image/png`, other files as a `text/uri-list`) and pasted with the normal
+  paste shortcut — so it drops straight into the focused input of chat sites
+  and apps that accept attachments, next to whatever you typed.
+- Server logs the frames received per session (`ping=`, `text=`, `move=`, …).
+
+### Fixed
+- `install.sh` now restarts an already running service so a re-install actually
+  loads the new code.
+
 ## v1.1.3 — desktop icon that starts the server
 
 ### Added

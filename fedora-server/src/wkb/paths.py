@@ -49,3 +49,15 @@ def key_file() -> Path:
 
 def control_socket() -> Path:
     return config_dir() / "control.sock"
+
+
+def uploads_dir() -> Path:
+    """Files pushed from the phone, kept so the clipboard can reference them."""
+    override = os.environ.get("WKB_UPLOADS_DIR")
+    if override:
+        base = Path(override)
+    else:
+        cache = os.environ.get("XDG_CACHE_HOME")
+        base = (Path(cache) if cache else Path.home() / ".cache") / "wifi-keyboard-bridge" / "files"
+    base.mkdir(parents=True, exist_ok=True)
+    return base

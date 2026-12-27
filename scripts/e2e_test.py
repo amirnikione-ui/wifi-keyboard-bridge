@@ -23,6 +23,8 @@ import sys
 import tempfile
 import threading
 import time
+import struct
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -159,6 +161,20 @@ def test_editor(client: BridgeClient, workdir: Path) -> None:
 # --------------------------------------------------------------------------- chrome
 
 
+def _tiny_png() -> bytes:
+    """A valid 4x4 PNG, built by hand so the test has no image dependency."""
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    raw = b"".join(b"\x00" + b"\xff\x00\x00" * 4 for _ in range(4))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw))
+        + chunk(b"IEND", b"")
+    )
+
+
 PAGE = """<!doctype html>
 <html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>WKB Test Page</title>
 <style>body{font-family:sans-serif;margin:40px;background:#fff}
@@ -168,9 +184,15 @@ input{width:100%;font-size:22px;padding:8px;margin-top:12px}</style></head>
 <textarea id="t1" autofocus></textarea>
 <input id="t2" placeholder="second field (Tab target)">
 <script>
-const state = {keys: [], focused: null};
+const state = {keys: [], focused: null, pasted: []};
 function sync() { fetch('/update', {method: 'POST', headers: {'Content-Type': 'application/json'},
-  body: JSON.stringify({t1: t1.value, t2: t2.value, keys: state.keys.slice(-50), focused: state.focused})}); }
+  body: JSON.stringify({t1: t1.value, t2: t2.value, keys: state.keys.slice(-50), focused: state.focused,
+    pasted: state.pasted})}); }
+document.addEventListener('paste', e => {
+  const files = e.clipboardData ? Array.from(e.clipboardData.files || []) : [];
+  state.pasted = files.map(f => ({name: f.name, size: f.size, type: f.type}));
+  sync();
+});
 t1.addEventListener('input', sync);
 t2.addEventListener('input', sync);
 document.addEventListener('keydown', e => { state.keys.push(e.key); sync(); });
@@ -182,7 +204,7 @@ sync();
 class CaptureServer:
     def __init__(self, port: int) -> None:
         self.port = port
-        self.state: dict = {"t1": "", "t2": "", "keys": [], "focused": None}
+        self.state: dict = {"t1": "", "t2": "", "keys": [], "focused": None, "pasted": []}
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -313,6 +335,18 @@ def test_chrome(client: BridgeClient, workdir: Path) -> None:
         client.send_text(">")
         ok = wait_for(lambda: server.state.get("t2") == ">shortcut-test", timeout=3)
         record("chrome: arrow/Home key moves the caret", bool(ok), f"t2={server.state.get('t2')!r}")
+
+        # photo/file attachment: the server puts it on the clipboard, the paste adds it to the page
+        png = _tiny_png()
+        client.send_file("photo.png", "image/png", png)
+        ok = wait_for(
+            lambda: any(
+                f.get("size") == len(png) and str(f.get("type", "")).startswith("image/")
+                for f in (server.state.get("pasted") or [])
+            ),
+            timeout=6,
+        )
+        record("chrome: photo pasted as an image attachment", bool(ok), f"pasted={server.state.get('pasted')!r}")
     finally:
         proc.terminate()
         try:

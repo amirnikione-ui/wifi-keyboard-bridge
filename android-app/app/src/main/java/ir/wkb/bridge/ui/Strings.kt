@@ -69,6 +69,13 @@ data class WkbStrings(
     val liveDescription: String,
     val connectionLog: String,
     val copyLog: String,
+    val attach: String,
+    val attachHint: String,
+    val attachTooBig: String,
+    val trackpadHint: String,
+    val mouseLeft: String,
+    val mouseRight: String,
+    val mouseDrag: String,
 )
 
 val FaStrings = WkbStrings(
@@ -138,6 +145,13 @@ val FaStrings = WkbStrings(
     liveDescription = "هر چیزی که با کیبورد گوشی تایپ کنید، همان لحظه در پنجره فعال لپ‌تاپ تایپ می‌شود؛ بدون دکمه ارسال.",
     connectionLog = "لاگ اتصال",
     copyLog = "کپی",
+    attach = "پیوست فایل یا عکس",
+    attachHint = "عکس یا فایل را انتخاب کنید تا در ورودی برنامه فعال لپ‌تاپ پیست شود",
+    attachTooBig = "حجم فایل بیشتر از ۸ مگابایت است",
+    trackpadHint = "تاچ‌پد موس — بکشید تا نشانگر حرکت کند",
+    mouseLeft = "کلیک چپ",
+    mouseRight = "کلیک راست",
+    mouseDrag = "کشیدن",
 )
 
 val EnStrings = WkbStrings(
@@ -207,6 +221,13 @@ val EnStrings = WkbStrings(
     liveDescription = "Everything you type with the phone keyboard appears instantly in the focused laptop window — no send button.",
     connectionLog = "Connection log",
     copyLog = "Copy",
+    attach = "Attach a file or photo",
+    attachHint = "Pick a photo or file and it is pasted into the focused laptop app",
+    attachTooBig = "File is larger than 8 MB",
+    trackpadHint = "Mouse pad — drag to move the pointer",
+    mouseLeft = "Left click",
+    mouseRight = "Right click",
+    mouseDrag = "Drag",
 )
 
 val LocalStrings = staticCompositionLocalOf { FaStrings }

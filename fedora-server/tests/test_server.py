@@ -226,6 +226,51 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.read(reader))["t"], "pong")
         writer.close()
 
+    async def test_mouse_ops(self):
+        reader, writer = await self._auth()
+        await self.send(writer, {"t": "move", "dx": 5, "dy": -3})
+        await self.send(writer, {"t": "click", "b": "left"})
+        await self.send(writer, {"t": "button", "b": "right", "down": True})
+        await self.send(writer, {"t": "scroll", "dy": 2})
+        self.assertTrue(await self.wait_for(lambda: ("click", "left") in self.injector.executed))
+        executed = self.injector.executed
+        self.assertIn(("move", 5, -3), executed)
+        self.assertIn(("button", "right", True), executed)
+        self.assertIn(("scroll", 2, 0), executed)
+        await self.send(writer, {"t": "click", "b": "thumb"})
+        reply = await self.read(reader)
+        self.assertEqual(reply["code"], "bad_request")
+        writer.close()
+
+    async def test_file_upload_reaches_injector(self):
+        reader, writer = await self._auth()
+        payload = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 8
+        await self.send(writer, {"t": "file", "n": "screen shot.png", "m": "image/png", "s": len(payload)})
+        await self.send(writer, {"t": "fchunk", "d": base64.b64encode(payload[:1024]).decode()})
+        await self.send(writer, {"t": "fchunk", "d": base64.b64encode(payload[1024:]).decode()})
+        await self.send(writer, {"t": "fend"})
+        self.assertTrue(
+            await self.wait_for(lambda: any(op[0] == "file" for op in self.injector.executed)),
+            "file op was not delivered",
+        )
+        op = next(op for op in self.injector.executed if op[0] == "file")
+        self.assertEqual(op[2], "image/png")
+        path = Path(op[1])
+        self.assertEqual(path.read_bytes(), payload)
+        self.assertTrue(path.name.endswith("-screen_shot.png"))
+        path.unlink()
+        writer.close()
+
+    async def test_incomplete_file_upload_is_rejected(self):
+        reader, writer = await self._auth()
+        await self.send(writer, {"t": "file", "n": "a.bin", "m": "application/octet-stream", "s": 10})
+        await self.send(writer, {"t": "fchunk", "d": base64.b64encode(b"12345").decode()})
+        await self.send(writer, {"t": "fend"})
+        reply = await self.read(reader)
+        self.assertEqual(reply["code"], "bad_request")
+        self.assertFalse(any(op[0] == "file" for op in self.injector.executed))
+        writer.close()
+
     async def test_rapid_typing_is_coalesced(self):
         reader, writer = await self._auth()
         for ch in "hello world":

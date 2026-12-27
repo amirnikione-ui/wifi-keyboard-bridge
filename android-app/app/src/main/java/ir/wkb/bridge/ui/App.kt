@@ -141,6 +141,11 @@ fun WkbApp(app: WkbApplication) {
                                 screen = "connect"
                             },
                             onOpenSettings = { showSettings = true },
+                            onSendMove = { dx, dy -> app.client.sendMove(dx, dy) },
+                            onSendScroll = { dy, dx -> app.client.sendScroll(dy, dx) },
+                            onSendClick = { button -> app.client.sendClick(button) },
+                            onSendButton = { button, down -> app.client.sendButton(button, down) },
+                            onSendFile = { name, mime, data -> app.client.sendFile(name, mime, data) },
                         )
 
                         else -> ConnectScreen(
