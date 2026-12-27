@@ -244,11 +244,16 @@ class BridgeServer:
         try:
             session = await self._authenticate(reader, writer, peer_str)
             if session is not None:
-                await self._serve_session(session, reader, writer)
-        except (asyncio.TimeoutError, ConnectionError, OSError, ssl.SSLError):
-            pass
+                reason = await self._serve_session(session, reader, writer)
+                self._emit("session_closed", {"name": session["name"], "peer": peer_str, "reason": reason})
+        except asyncio.TimeoutError:
+            self._emit("session_error", {"peer": peer_str, "message": "handshake timeout"})
+        except (ConnectionError, OSError, ssl.SSLError) as exc:
+            self._emit("session_error", {"peer": peer_str, "message": f"{type(exc).__name__}: {exc}"})
         except asyncio.CancelledError:
             raise
+        except Exception as exc:  # never die silently: report unexpected errors
+            self._emit("session_error", {"peer": peer_str, "message": f"{type(exc).__name__}: {exc}"})
         finally:
             self._pending = max(0, self._pending - 1)
             if session is not None:
@@ -353,17 +358,19 @@ class BridgeServer:
         await self._send(writer, {"t": "error", "code": "bad_request"})
         return None
 
-    async def _serve_session(self, session: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    async def _serve_session(self, session: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> str:
         idle = max(15, int(self.config.idle_timeout_seconds))
         while True:
             try:
                 line = await asyncio.wait_for(reader.readline(), timeout=idle)
             except asyncio.TimeoutError:
-                return
+                return "idle-timeout"
+            except (ConnectionError, OSError, ssl.SSLError) as exc:
+                return f"connection-error: {type(exc).__name__}"
             if not line:
-                return
+                return "client-closed"
             if len(line) > protocol.MAX_FRAME_BYTES:
-                return
+                return "frame-too-large"
             try:
                 msg = protocol.decode(line)
                 op = protocol.parse_input_event(msg)

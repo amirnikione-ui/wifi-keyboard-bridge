@@ -63,6 +63,12 @@ data class WkbStrings(
     val savedBadge: String,
     val inputModeServerHint: String,
     val saved: String,
+    val liveTyping: String,
+    val customKeyboard: String,
+    val liveHint: String,
+    val liveDescription: String,
+    val connectionLog: String,
+    val copyLog: String,
 )
 
 val FaStrings = WkbStrings(
@@ -126,6 +132,12 @@ val FaStrings = WkbStrings(
     savedBadge = "ذخیره‌شده",
     inputModeServerHint = "این تنظیم روی لپ‌تاپ نیز اعمال می‌شود",
     saved = "ذخیره شد",
+    liveTyping = "تایپ زنده",
+    customKeyboard = "کیبورد سفارشی",
+    liveHint = "اینجا با کیبورد گوشی خودت تایپ کن…",
+    liveDescription = "هر چیزی که با کیبورد گوشی تایپ کنید، همان لحظه در پنجره فعال لپ‌تاپ تایپ می‌شود؛ بدون دکمه ارسال.",
+    connectionLog = "لاگ اتصال",
+    copyLog = "کپی",
 )
 
 val EnStrings = WkbStrings(
@@ -189,6 +201,12 @@ val EnStrings = WkbStrings(
     savedBadge = "Saved",
     inputModeServerHint = "This setting is applied to the laptop too",
     saved = "Saved",
+    liveTyping = "Live typing",
+    customKeyboard = "Custom keyboard",
+    liveHint = "Type here with your phone keyboard…",
+    liveDescription = "Everything you type with the phone keyboard appears instantly in the focused laptop window — no send button.",
+    connectionLog = "Connection log",
+    copyLog = "Copy",
 )
 
 val LocalStrings = staticCompositionLocalOf { FaStrings }

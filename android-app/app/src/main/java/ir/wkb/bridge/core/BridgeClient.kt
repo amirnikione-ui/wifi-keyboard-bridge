@@ -1,6 +1,7 @@
 package ir.wkb.bridge.core
 
 import android.content.Context
+import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +20,9 @@ import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import javax.net.ssl.SSLSocket
 
 sealed interface ConnectionState {
@@ -43,11 +47,17 @@ sealed interface PairResult {
 /**
  * Owns the TLS connection to the Fedora server: pairing, authenticated sessions,
  * automatic reconnection (Wi-Fi drops) and latency measurement.
+ *
+ * Every connection attempt owns its own [Session] object. Only the session that
+ * is still current may clear/close the shared reference, so an old, cancelled
+ * loop can never tear down the socket of a newer connection.
  */
 class BridgeClient(private val context: Context) {
     private val store = DeviceStore(context)
     private val prefs = context.applicationContext.getSharedPreferences("wkb_settings", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private class Session(val socket: SSLSocket, val writer: BufferedWriter)
 
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
     val state: StateFlow<ConnectionState> = _state.asStateFlow()
@@ -55,13 +65,11 @@ class BridgeClient(private val context: Context) {
     private val _stats = MutableStateFlow(LinkStats())
     val stats: StateFlow<LinkStats> = _stats.asStateFlow()
 
-    @Volatile
-    private var socket: SSLSocket? = null
+    private val _log = MutableStateFlow<List<String>>(emptyList())
+    val connectionLog: StateFlow<List<String>> = _log.asStateFlow()
 
     @Volatile
-    private var writer: BufferedWriter? = null
-
-    private val writeLock = Any()
+    private var session: Session? = null
 
     @Volatile
     private var target: PairedDevice? = null
@@ -79,6 +87,17 @@ class BridgeClient(private val context: Context) {
 
     val devices: List<PairedDevice>
         get() = store.all()
+
+    private fun log(message: String) {
+        val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        val line = "$stamp $message"
+        Log.i(TAG, line)
+        _log.update { (it + line).takeLast(60) }
+    }
+
+    private fun logError(where: String, error: Throwable) {
+        log("$where: ${error.javaClass.simpleName}${error.message?.let { ": $it" } ?: ""}")
+    }
 
     /** Text delivery mode on the laptop: auto / ctrl+v / ctrl+shift+v / keystrokes. */
     var inputMode: String
@@ -106,6 +125,7 @@ class BridgeClient(private val context: Context) {
                     )
                 }
             } catch (e: Exception) {
+                logError("pairing failed", e)
                 PairResult.Failure(e.message ?: e.javaClass.simpleName)
             }
         }
@@ -126,6 +146,7 @@ class BridgeClient(private val context: Context) {
                     )
                 }
             } catch (e: Exception) {
+                logError("manual pairing failed", e)
                 PairResult.Failure(e.message ?: e.javaClass.simpleName)
             }
         }
@@ -140,10 +161,12 @@ class BridgeClient(private val context: Context) {
         allowFirstUse: Boolean,
     ): PairResult {
         val actualFp = PinnedTls.peerFingerprint(sock)
-        val challenge = readMessage(sock) as? ServerMessage.Challenge
+        val reader = BufferedReader(InputStreamReader(sock.inputStream, Charsets.UTF_8))
+        val writer = BufferedWriter(OutputStreamWriter(sock.outputStream, Charsets.UTF_8))
+        val challenge = readMessage(reader) as? ServerMessage.Challenge
             ?: return PairResult.Failure("handshake")
-        writeLine(sock, Protocol.pair(code, deviceName))
-        return when (val reply = readMessage(sock)) {
+        writeLine(writer, Protocol.pair(code, deviceName))
+        return when (val reply = readMessage(reader)) {
             is ServerMessage.Paired -> {
                 val serverFp = reply.fp?.lowercase() ?: actualFp
                 if (serverFp != actualFp) return PairResult.Failure("fingerprint_mismatch")
@@ -161,9 +184,13 @@ class BridgeClient(private val context: Context) {
                     lastUsed = System.currentTimeMillis(),
                 )
                 store.upsert(device)
+                log("paired with ${reply.server.ifEmpty { host }} as ${device.name}")
                 PairResult.Success(device)
             }
-            is ServerMessage.Error -> PairResult.Failure(reply.code)
+            is ServerMessage.Error -> {
+                log("pairing rejected: ${reply.code}")
+                PairResult.Failure(reply.code)
+            }
             else -> PairResult.Failure("unexpected_reply")
         }
     }
@@ -172,6 +199,8 @@ class BridgeClient(private val context: Context) {
 
     fun connect(device: PairedDevice) {
         stopJobs()
+        closeCurrentSession()
+        log("connecting to ${device.host}:${device.port} (${device.serverName.ifEmpty { device.name }})")
         target = device
         running = true
         store.touch(device.id)
@@ -180,10 +209,11 @@ class BridgeClient(private val context: Context) {
     }
 
     fun disconnect() {
+        log("disconnected by user")
         running = false
         target = null
         stopJobs()
-        closeSocket()
+        closeCurrentSession()
         _state.value = ConnectionState.Disconnected
         _stats.value = LinkStats()
     }
@@ -200,6 +230,15 @@ class BridgeClient(private val context: Context) {
         pingJob = null
     }
 
+    private fun closeCurrentSession() {
+        val current = session
+        session = null
+        try {
+            current?.socket?.close()
+        } catch (_: Exception) {
+        }
+    }
+
     private suspend fun sessionLoop(device: PairedDevice) {
         var attempt = 0
         while (running && target?.id == device.id) {
@@ -208,74 +247,81 @@ class BridgeClient(private val context: Context) {
             } else {
                 ConnectionState.Reconnecting(attempt)
             }
-            var authenticated = false
+            var conn: Session? = null
             try {
                 val sock = PinnedTls.open(device.host, device.port, device.fingerprint)
-                socket = sock
                 val reader = BufferedReader(InputStreamReader(sock.inputStream, Charsets.UTF_8))
                 val out = BufferedWriter(OutputStreamWriter(sock.outputStream, Charsets.UTF_8))
-                synchronized(writeLock) { writer = out }
+                conn = Session(sock, out)
+                if (!running || target?.id != device.id) {
+                    return
+                }
+                session = conn
+                log("TLS connected to ${device.host}:${device.port}")
 
                 val challenge = readMessage(reader) as? ServerMessage.Challenge
                     ?: throw IllegalStateException("handshake")
-                writeRaw(Protocol.auth(device.id, Protocol.hmacProof(device.key, challenge.nonce)))
+                writeLine(out, Protocol.auth(device.id, Protocol.hmacProof(device.key, challenge.nonce)))
                 when (val reply = readMessage(reader)) {
                     is ServerMessage.Ok -> {
-                        authenticated = true
                         attempt = 0
                         lastPongAt = System.currentTimeMillis()
                         _stats.update { it.copy(connectedSince = System.currentTimeMillis()) }
-                        writeRaw(Protocol.setting("input_mode", inputMode))
+                        writeLine(out, Protocol.setting("input_mode", inputMode))
                         _state.value = ConnectionState.Connected(
                             serverName = reply.server.ifEmpty { device.serverName.ifEmpty { device.name } },
                             host = device.host,
                             port = device.port,
                         )
+                        log("authenticated (${reply.server.ifEmpty { device.name }})")
                     }
                     is ServerMessage.Error -> {
+                        log("authentication rejected: ${reply.code}")
                         if (reply.code == "auth_failed") {
                             // The laptop no longer trusts this phone (forgotten/revoked).
                             store.remove(device.id)
                             running = false
                             target = null
                             _state.value = ConnectionState.Disconnected
-                            closeSocket()
-                            return
                         }
                         throw IllegalStateException("auth_error_${reply.code}")
                     }
                     else -> throw IllegalStateException("unexpected_handshake")
                 }
 
-                while (running && currentCoroutineContext().isActive) {
+                while (running && target?.id == device.id) {
                     val line = reader.readLine() ?: break
                     handleServerLine(line)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // connection problem: fall through and retry with backoff
+                logError("connection failed", e)
+            } finally {
+                if (session === conn) session = null
+                try {
+                    conn?.socket?.close()
+                } catch (_: Exception) {
+                }
             }
-            closeSocket()
             if (!running || target?.id != device.id) break
-            if (!authenticated) {
-                // connection failed before authentication
-            }
             attempt += 1
             _state.value = ConnectionState.Reconnecting(attempt)
-            delay(minOf(400L * attempt, 4000L))
+            delay(minOf(500L * attempt, 3000L))
         }
     }
 
     private suspend fun pingLoop() {
         while (currentCoroutineContext().isActive) {
-            delay(4000)
+            delay(3000)
             if (_state.value is ConnectionState.Connected) {
-                if (System.currentTimeMillis() - lastPongAt > 12_000) {
-                    closeSocket() // stale link: force a reconnect
+                val now = System.currentTimeMillis()
+                if (now - lastPongAt > 15_000) {
+                    log("link stale: no pong for 15s, reconnecting")
+                    closeCurrentSession()
                     continue
                 }
-                pingSentAt = System.currentTimeMillis()
+                pingSentAt = now
                 writeRaw(Protocol.ping())
             }
         }
@@ -289,31 +335,29 @@ class BridgeClient(private val context: Context) {
                 val latency = if (pingSentAt > 0) (now - pingSentAt).toInt().coerceIn(0, 9999) else 0
                 _stats.update { it.copy(latencyMs = latency) }
             }
+            is ServerMessage.Error -> log("server error: ${message.code} ${message.message}")
             else -> Unit
         }
     }
 
-    private fun closeSocket() {
-        val s = socket
-        socket = null
-        synchronized(writeLock) { writer = null }
-        try {
-            s?.close()
-        } catch (_: Exception) {
-        }
-    }
-
     private fun writeRaw(line: String): Boolean {
-        val out = writer ?: return false
+        val current = session ?: return false
         return try {
-            synchronized(writeLock) {
-                out.write(line)
-                out.newLine()
-                out.flush()
+            synchronized(current) {
+                current.writer.write(line)
+                current.writer.newLine()
+                current.writer.flush()
             }
             true
         } catch (e: Exception) {
-            closeSocket()
+            logError("write failed", e)
+            if (session === current) {
+                session = null
+                try {
+                    current.socket.close()
+                } catch (_: Exception) {
+                }
+            }
             false
         }
     }
@@ -349,16 +393,10 @@ class BridgeClient(private val context: Context) {
         return Protocol.parseServerMessage(line)
     }
 
-    private fun readMessage(sock: SSLSocket): ServerMessage? {
-        val reader = BufferedReader(InputStreamReader(sock.inputStream, Charsets.UTF_8))
-        return readMessage(reader)
-    }
-
-    private fun writeLine(sock: SSLSocket, line: String) {
-        val out = BufferedWriter(OutputStreamWriter(sock.outputStream, Charsets.UTF_8))
-        out.write(line)
-        out.newLine()
-        out.flush()
+    private fun writeLine(writer: BufferedWriter, line: String) {
+        writer.write(line)
+        writer.newLine()
+        writer.flush()
     }
 
     // ------------------------------------------------------------- persistence
@@ -368,4 +406,8 @@ class BridgeClient(private val context: Context) {
     fun pairedDevices(): List<PairedDevice> = store.all()
 
     fun findPaired(host: String, port: Int): PairedDevice? = store.findForServer(host, port)
+
+    companion object {
+        private const val TAG = "WkbClient"
+    }
 }

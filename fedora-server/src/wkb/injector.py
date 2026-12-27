@@ -172,6 +172,7 @@ class Clipboard:
 
     def __init__(self) -> None:
         self._wl_copy = shutil.which("wl-copy")
+        self._wl_paste = shutil.which("wl-paste")
 
     @staticmethod
     def _environment() -> dict[str, str] | None:
@@ -215,6 +216,33 @@ class Clipboard:
             raise InjectorError(f"wl-copy failed: {exc}") from exc
         if proc.returncode != 0:
             raise InjectorError(f"wl-copy failed with exit code {proc.returncode}")
+        # wl-copy forks a background process that claims the selection a little
+        # later; wait until the clipboard really serves the new text, otherwise
+        # an immediate paste shortcut would paste the previous clipboard.
+        self._wait_until_clipboard_serves(text, env)
+
+    def _wait_until_clipboard_serves(self, text: str, env: dict[str, str], timeout: float = 2.0) -> None:
+        if not self._wl_paste:
+            time.sleep(0.08)
+            return
+        deadline = time.monotonic() + timeout
+        expected = text.encode("utf-8")
+        while time.monotonic() < deadline:
+            try:
+                proc = subprocess.run(
+                    [self._wl_paste, "--no-newline"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    timeout=1,
+                    env=env,
+                )
+                if proc.returncode == 0 and proc.stdout == expected:
+                    return
+            except (OSError, subprocess.SubprocessError):
+                pass
+            time.sleep(0.012)
+        # last resort: give the selection owner a moment
+        time.sleep(0.08)
 
 
 class Injector:

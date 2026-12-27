@@ -21,8 +21,8 @@
 ### روش الف — بسته آماده (پیشنهادی)
 
 ```bash
-tar xzf wifi-keyboard-bridge-server-1.0.0.tar.gz
-cd wifi-keyboard-bridge-server-1.0.0
+tar xzf wifi-keyboard-bridge-server-1.1.0.tar.gz
+cd wifi-keyboard-bridge-server-1.1.0
 ./install.sh
 ```
 
@@ -92,7 +92,8 @@ wkb pair
 ## ۴. تایپ کردن
 
 - در لپ‌تاپ، پنجره مقصد (Chrome، Konsole، VS Code، هر برنامه‌ای) را فعال نگه دارید.
-- در گوشی هر کاراکتری را لمس کنید؛ همان لحظه در فیلد فعال تایپ می‌شود.
+- در گوشی، در صفحه کیبورد، داخل کادر «اینجا با کیبورد گوشی خودت تایپ کن…» بزنید تا کیبورد خود اندروید باز شود؛ هر چه تایپ کنید همان لحظه در فیلد فعال لپ‌تاپ تایپ می‌شود (بدون دکمه ارسال).
+- اگر کیبورد درون‌برنامه‌ای (فارسی/انگلیسی با کلیدهای ویژه) را ترجیح می‌دهید، بالای صفحه تب «کیبورد سفارشی» را انتخاب کنید.
 - **نکته ترمینال:** در Konsole میان‌بر Paste `Ctrl+Shift+V` است. یک بار در اپ → تنظیمات → «روش ارسال متن» → `Ctrl+Shift+V — ترمینال Konsole` را انتخاب کنید. این تنظیم روی لپ‌تاپ هم ذخیره می‌شود.
 - برای نوشتن متن طولانی: دکمه «متن طولانی» در بالای کیبورد.
 
@@ -122,7 +123,7 @@ journalctl --user -u wifi-keyboard-bridge -f
 ## ۷. حذف کامل
 
 ```bash
-cd wifi-keyboard-bridge-server-1.0.0 && ./uninstall.sh      # یا از مخزن: ./scripts/uninstall.sh
+cd wifi-keyboard-bridge-server-1.1.0 && ./uninstall.sh      # یا از مخزن: ./scripts/uninstall.sh
 ```
 
 این اسکریپت سرویس را متوقف و غیرفعال می‌کند، `wkb`، میان‌بر منو، قانون udev، `/etc/modules-load.d` و **کل تنظیمات از جمله دستگاه‌های Pair شده و گواهی TLS** را حذف می‌کند (`--keep-config` برای نگه‌داشتن تنظیمات).

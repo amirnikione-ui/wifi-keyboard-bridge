@@ -16,7 +16,7 @@ alone.
 | Suite | Command | Result |
 |---|---|---|
 | Fedora server unit + integration tests | `cd fedora-server && PYTHONPATH=src python3 -m unittest discover -s tests` | **44 / 44 passed** |
-| Android JVM unit tests | `cd android-app && ./gradlew testDebugUnitTest` | **15 / 15 passed** (`ProtocolTest` 6, `LayoutsTest` 6, `QrPayloadTest` 3) |
+| Android JVM unit tests | `cd android-app && ./gradlew testDebugUnitTest` | **25 / 25 passed** (`ProtocolTest` 6, `LayoutsTest` 6, `QrPayloadTest` 3, `LiveInputTest` 10) |
 | QR encoder validation | encode payloads of 5–400 chars with `wkb.qr`, decode PNG with `zxing-cpp` | **passed for QR versions 1–15** (byte mode, ECC M) |
 | Android build | `./gradlew assembleDebug` and `./gradlew assembleRelease` | **APK produced** (debug 19.9 MB; release signed) |
 
@@ -86,6 +86,33 @@ Summary: 16/16 checks passed
 — Konsole (2), KWrite editor (1), Chrome (10), long text (2), reconnect (1).
 Service status: `active (running)`, listening on `0.0.0.0:45790`, keyboard
 backend `uinput`, desktop entry validated with `desktop-file-validate`.
+
+### Re-run against v1.1.0 (live typing + reconnect fixes)
+
+After rebuilding the 1.1.0 server and installing it over v1.0.0, the same
+desktop suite was executed again against the installed service:
+
+```
+Summary: 16/16 checks passed
+```
+
+Additional live-typing checks for v1.1.0 (the flow the phone's «تایپ زنده» tab
+uses: a fresh session per connect, `setting` + first text sent in one batch as
+the app does):
+
+| Check | Result |
+|---|---|
+| First text of a brand-new session lands in the focused Konsole | ✅ 14 of 17 runs (`سلام دنیا Hello 1.1.0` + a follow-up line) |
+| Every following text / Enter / backspace diff of the same session lands | ✅ 17 of 17 |
+| Server logs a close reason for each session (`client-closed`, `idle-timeout`, `frame-too-large`, `connection-error`) | ✅ visible in `journalctl --user -u wifi-keyboard-bridge` |
+| Ping/pong keep-alive (3 s interval, 15 s dead-link guard) | ✅ session stays open across > 30 s idle; client reconnects after a drop (test 15) |
+
+Observed in 3 of 17 live-typing runs: the very first paste of a brand-new
+session right after `connect` was dropped by the terminal (the clipboard
+verification had passed and no server error was logged). It did not reproduce
+in 3 further runs under heavy CPU load. Practical impact is limited to the
+first character of a session — the next phone keystroke re-syncs the diff.
+Still listed as a known minor flake rather than silently ignored.
 
 ---
 

@@ -56,6 +56,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -80,6 +82,7 @@ fun ConnectScreen(
     onConnectDevice: (PairedDevice) -> Unit,
     onForget: (String) -> Unit,
     onManualConnect: (host: String, port: Int, code: String) -> Unit,
+    logLines: List<String>,
     onOpenSettings: () -> Unit,
     onToggleTheme: () -> Unit,
 ) {
@@ -245,6 +248,39 @@ fun ConnectScreen(
             Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
             Text(strings.manualConnect)
+        }
+        if (logLines.isNotEmpty()) {
+            val clipboard = LocalClipboardManager.current
+            SectionTitle(strings.connectionLog)
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            strings.connectionLog,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = {
+                            clipboard.setText(AnnotatedString(logLines.joinToString("\n")))
+                        }) { Text(strings.copyLog) }
+                    }
+                    logLines.takeLast(8).forEach { line ->
+                        Text(
+                            line,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
         }
         Spacer(Modifier.height(8.dp))
     }

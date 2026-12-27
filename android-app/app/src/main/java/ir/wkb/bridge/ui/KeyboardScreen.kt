@@ -22,13 +22,15 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,7 +39,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -50,13 +51,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -78,15 +87,22 @@ fun KeyboardScreen(
     val strings = LocalStrings.current
     val haptics = LocalHapticFeedback.current
 
+    // Default: type with the phone's own keyboard, mirrored live on the laptop.
+    var liveMode by remember { mutableStateOf(true) }
+    var field by remember { mutableStateOf(TextFieldValue("")) }
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    // Custom on-screen keyboard state (secondary mode).
     var lang by remember { mutableStateOf(Lang.FA) }
     var symbols by remember { mutableStateOf(false) }
     var shiftState by remember { mutableIntStateOf(0) } // 0 off, 1 one-shot, 2 locked
     var ctrl by remember { mutableStateOf(false) }
     var alt by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf("") }
     var showLongText by remember { mutableStateOf(false) }
 
     val connected = state is ConnectionState.Connected
+    val preview = field.text.takeLast(70)
 
     fun mods(): List<String> = buildList {
         if (ctrl) add("ctrl")
@@ -94,33 +110,66 @@ fun KeyboardScreen(
         if (shiftState != 0) add("shift")
     }
 
-    fun appendPreview(text: String) {
-        preview = (preview + text).takeLast(90)
+    fun consumeModifiers() {
+        ctrl = false
+        alt = false
+        if (shiftState == 1) shiftState = 0
     }
 
-    fun handle(key: KeyDef) {
+    fun appendToField(text: String) {
+        var next = field.text + text
+        if (next.length > 240) next = next.takeLast(120)
+        field = TextFieldValue(next, TextRange(next.length))
+    }
+
+    fun sendInserted(text: String, withMods: List<String> = emptyList()) {
+        val parts = text.split("\n")
+        parts.forEachIndexed { index, part ->
+            if (part.isNotEmpty()) onSendText(part)
+            if (index < parts.lastIndex) onSendKey("enter", withMods)
+        }
+    }
+
+    /** Mirrors the phone IME text field to the laptop in real time. */
+    fun onFieldChange(value: TextFieldValue) {
+        val oldText = field.text
+        val newText = value.text
+        if (newText == oldText) {
+            field = value
+            return
+        }
+        val edit = LiveInput.diff(oldText, newText)
+        if (edit.removed > 0) onSendBack(edit.removed)
+        if (edit.inserted.isNotEmpty()) sendInserted(edit.inserted)
+        if (newText.length > 240) {
+            val trimmed = newText.takeLast(120)
+            field = TextFieldValue(trimmed, TextRange(trimmed.length))
+        } else {
+            field = value
+        }
+    }
+
+    fun handleKey(key: KeyDef) {
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         when (key.kind) {
             KeyKind.CHAR, KeyKind.SPACE -> {
                 val text = if (key.kind == KeyKind.SPACE) " " else key.value
                 if ((ctrl || alt) && key.kind == KeyKind.CHAR) {
                     onSendKey(text.lowercase(), mods())
-                    ctrl = false
-                    alt = false
-                    if (shiftState == 1) shiftState = 0
+                    consumeModifiers()
                 } else {
                     onSendText(text)
-                    appendPreview(text)
+                    appendToField(text)
                     if (shiftState == 1) shiftState = 0
                 }
             }
             KeyKind.BACKSPACE -> {
                 onSendBack(1)
-                preview = preview.dropLast(1)
+                field = TextFieldValue(LiveInput.dropLastCodePoint(field.text))
             }
             KeyKind.ENTER -> {
                 onSendKey("enter", mods())
-                appendPreview("\n")
+                appendToField("\n")
                 ctrl = false
                 alt = false
             }
@@ -144,6 +193,19 @@ fun KeyboardScreen(
         }
     }
 
+    LaunchedEffect(liveMode) {
+        if (liveMode) {
+            delay(250)
+            try {
+                focusRequester.requestFocus()
+            } catch (_: Exception) {
+            }
+            keyboardController?.show()
+        } else {
+            keyboardController?.hide()
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -155,7 +217,7 @@ fun KeyboardScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
+                .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -195,157 +257,291 @@ fun KeyboardScreen(
             }
         }
 
-        // --------------------------------------------------------- preview strip
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            modifier = Modifier.padding(horizontal = 10.dp).fillMaxWidth(),
-        ) {
+        // -------------------------------------------------------- mode switch
+        Ltr {
             Row(
-                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    strings.lastSent + ":",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                FilterChip(
+                    selected = liveMode,
+                    onClick = { liveMode = true },
+                    label = { Text(strings.liveTyping) },
                 )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    preview.ifEmpty { strings.nothingSent }.replace("\n", " ⏎ "),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (preview.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                FilterChip(
+                    selected = !liveMode,
+                    onClick = { liveMode = false },
+                    label = { Text(strings.customKeyboard) },
                 )
-                TextButton(onClick = { showLongText = true }) {
-                    Icon(Icons.Rounded.TextFields, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(strings.longText, fontSize = 12.sp)
-                }
             }
         }
 
-        Spacer(Modifier.weight(1f))
-
-        // ------------------------------------------------------------- keyboard
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Ltr {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    UtilityKeys.all.forEach { key ->
-                        KeyButton(
-                            key = KeyDef(key.label, KeyKind.SPECIAL, key.value, repeatable = key.repeatable),
-                            modifier = Modifier.weight(1f),
-                            compact = true,
-                            onKey = ::handle,
-                        )
-                    }
-                }
-            }
-            Ltr {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    UtilityKeys.combos.forEach { key ->
-                        KeyButton(
-                            key = key,
-                            modifier = Modifier.weight(1f),
-                            compact = true,
-                            accent = true,
-                            onKey = ::handle,
-                        )
-                    }
-                }
-            }
-
-            val rows = Layouts.charRows(lang, symbols, shiftState != 0)
-            val rtl = lang == Lang.FA && !symbols
-            ProvideDirection(if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-                rows.forEachIndexed { index, row ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (index == rows.lastIndex) {
-                            KeyButton(
-                                key = Layouts.shiftKey(),
-                                modifier = Modifier.weight(1.5f),
-                                active = shiftState != 0,
-                                locked = shiftState == 2,
-                                compact = true,
-                                onKey = ::handle,
+        if (liveMode) {
+            // --------------------------------------------------- live input
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                ) {
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        if (field.text.isEmpty()) {
+                            Text(
+                                strings.liveHint,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        row.forEach { key ->
+                        BasicTextField(
+                            value = field,
+                            onValueChange = ::onFieldChange,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester),
+                            textStyle = TextStyle(
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.None),
+                            maxLines = 5,
+                        )
+                    }
+                }
+                Text(
+                    strings.liveDescription,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp),
+                )
+
+                Spacer(Modifier.weight(1f))
+
+                Ltr {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        UtilityKeys.all.forEach { key ->
+                            KeyButton(
+                                key = KeyDef(key.label, KeyKind.SPECIAL, key.value, repeatable = key.repeatable),
+                                modifier = Modifier.weight(1f),
+                                compact = true,
+                                onKey = ::handleKey,
+                            )
+                        }
+                        KeyButton(
+                            key = Layouts.backspaceKey(),
+                            modifier = Modifier.weight(1.2f),
+                            compact = true,
+                            onKey = { onSendBack(1); field = TextFieldValue(LiveInput.dropLastCodePoint(field.text)) },
+                        )
+                        KeyButton(
+                            key = Layouts.enterKey(),
+                            modifier = Modifier.weight(1.2f),
+                            compact = true,
+                            accent = true,
+                            onKey = { onSendKey("enter", mods()); appendToField("\n"); ctrl = false; alt = false },
+                        )
+                    }
+                }
+                Ltr {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        KeyButton(
+                            key = Layouts.ctrlKey(),
+                            modifier = Modifier.weight(1.15f),
+                            active = ctrl,
+                            compact = true,
+                            accent = true,
+                            onKey = ::handleKey,
+                        )
+                        KeyButton(
+                            key = Layouts.altKey(),
+                            modifier = Modifier.weight(1.15f),
+                            active = alt,
+                            compact = true,
+                            accent = true,
+                            onKey = ::handleKey,
+                        )
+                        UtilityKeys.combos.forEach { key ->
                             KeyButton(
                                 key = key,
                                 modifier = Modifier.weight(1f),
-                                compact = row.size > 10,
-                                onKey = ::handle,
-                            )
-                        }
-                        if (index == rows.lastIndex) {
-                            KeyButton(
-                                key = Layouts.backspaceKey(),
-                                modifier = Modifier.weight(1.5f),
                                 compact = true,
-                                onKey = ::handle,
+                                accent = true,
+                                onKey = ::handleKey,
                             )
                         }
                     }
                 }
             }
-
-            Ltr {
+        } else {
+            // ------------------------------------------------- custom keyboard
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp).fillMaxWidth(),
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    KeyButton(
-                        key = Layouts.ctrlKey(),
-                        modifier = Modifier.weight(1.25f),
-                        active = ctrl,
-                        compact = true,
-                        accent = true,
-                        onKey = ::handle,
+                    Text(
+                        strings.lastSent + ":",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    KeyButton(
-                        key = Layouts.altKey(),
-                        modifier = Modifier.weight(1.25f),
-                        active = alt,
-                        compact = true,
-                        accent = true,
-                        onKey = ::handle,
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        preview.ifEmpty { strings.nothingSent }.replace("\n", " ⏎ "),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (preview.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                    KeyButton(
-                        key = Layouts.langKey(lang),
-                        modifier = Modifier.weight(1.25f),
-                        compact = true,
-                        onKey = ::handle,
-                    )
-                    KeyButton(
-                        key = Layouts.symbolsKey(if (symbols) "ABC" else "۱۲۳"),
-                        modifier = Modifier.weight(1.25f),
-                        active = symbols,
-                        compact = true,
-                        onKey = ::handle,
-                    )
-                    KeyButton(
-                        key = Layouts.spaceKey(strings.space),
-                        modifier = Modifier.weight(2.3f),
-                        onKey = ::handle,
-                    )
-                    KeyButton(
-                        key = Layouts.enterKey(),
-                        modifier = Modifier.weight(1.5f),
-                        accent = true,
-                        onKey = ::handle,
-                    )
+                    androidx.compose.material3.TextButton(onClick = { showLongText = true }) {
+                        Text(strings.longText, fontSize = 12.sp)
+                    }
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Ltr {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        UtilityKeys.all.forEach { key ->
+                            KeyButton(
+                                key = KeyDef(key.label, KeyKind.SPECIAL, key.value, repeatable = key.repeatable),
+                                modifier = Modifier.weight(1f),
+                                compact = true,
+                                onKey = ::handleKey,
+                            )
+                        }
+                    }
+                }
+                Ltr {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        UtilityKeys.combos.forEach { key ->
+                            KeyButton(
+                                key = key,
+                                modifier = Modifier.weight(1f),
+                                compact = true,
+                                accent = true,
+                                onKey = ::handleKey,
+                            )
+                        }
+                    }
+                }
+
+                val rows = Layouts.charRows(lang, symbols, shiftState != 0)
+                val rtl = lang == Lang.FA && !symbols
+                ProvideDirection(if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                    rows.forEachIndexed { index, row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (index == rows.lastIndex) {
+                                KeyButton(
+                                    key = Layouts.shiftKey(),
+                                    modifier = Modifier.weight(1.5f),
+                                    active = shiftState != 0,
+                                    locked = shiftState == 2,
+                                    compact = true,
+                                    onKey = ::handleKey,
+                                )
+                            }
+                            row.forEach { key ->
+                                KeyButton(
+                                    key = key,
+                                    modifier = Modifier.weight(1f),
+                                    compact = row.size > 10,
+                                    onKey = ::handleKey,
+                                )
+                            }
+                            if (index == rows.lastIndex) {
+                                KeyButton(
+                                    key = Layouts.backspaceKey(),
+                                    modifier = Modifier.weight(1.5f),
+                                    compact = true,
+                                    onKey = ::handleKey,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Ltr {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        KeyButton(
+                            key = Layouts.ctrlKey(),
+                            modifier = Modifier.weight(1.25f),
+                            active = ctrl,
+                            compact = true,
+                            accent = true,
+                            onKey = ::handleKey,
+                        )
+                        KeyButton(
+                            key = Layouts.altKey(),
+                            modifier = Modifier.weight(1.25f),
+                            active = alt,
+                            compact = true,
+                            accent = true,
+                            onKey = ::handleKey,
+                        )
+                        KeyButton(
+                            key = Layouts.langKey(lang),
+                            modifier = Modifier.weight(1.25f),
+                            compact = true,
+                            onKey = ::handleKey,
+                        )
+                        KeyButton(
+                            key = Layouts.symbolsKey(if (symbols) "ABC" else "۱۲۳"),
+                            modifier = Modifier.weight(1.25f),
+                            active = symbols,
+                            compact = true,
+                            onKey = ::handleKey,
+                        )
+                        KeyButton(
+                            key = Layouts.spaceKey(strings.space),
+                            modifier = Modifier.weight(2.3f),
+                            onKey = ::handleKey,
+                        )
+                        KeyButton(
+                            key = Layouts.enterKey(),
+                            modifier = Modifier.weight(1.5f),
+                            accent = true,
+                            onKey = ::handleKey,
+                        )
+                    }
                 }
             }
         }
@@ -357,7 +553,7 @@ fun KeyboardScreen(
             onSend = { text, withEnter ->
                 onSendText(text)
                 if (withEnter) onSendKey("enter", emptyList())
-                appendPreview(text.takeLast(40))
+                appendToField(text.takeLast(60))
                 showLongText = false
             },
         )

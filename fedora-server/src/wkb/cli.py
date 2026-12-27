@@ -128,6 +128,10 @@ def cmd_run(args: argparse.Namespace) -> int:
             _log(_yellow(f"rejected unknown device from {data.get('peer')}"))
         elif kind == "pair_failed":
             _log(_yellow(f"bad pairing code from {data.get('peer')}"))
+        elif kind == "session_closed":
+            _log(f"session closed: {data.get('name')} ({data.get('peer')}) — {data.get('reason')}")
+        elif kind == "session_error":
+            _log(_yellow(f"session error from {data.get('peer')}: {data.get('message')}"))
         elif kind == "pairing_rotated":
             _log(f"pairing code rotated -> {data.get('code')}")
         elif kind == "error":

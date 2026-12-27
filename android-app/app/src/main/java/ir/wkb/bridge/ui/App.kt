@@ -43,6 +43,7 @@ fun WkbApp(app: WkbApplication) {
     val state by app.client.state.collectAsState()
     val stats by app.client.stats.collectAsState()
     val servers by app.discovery.servers.collectAsState()
+    val logLines by app.client.connectionLog.collectAsState()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
@@ -146,6 +147,7 @@ fun WkbApp(app: WkbApplication) {
                             onConnectDevice = { device -> connectTo(device) },
                             onForget = { id -> app.client.forget(id) },
                             onManualConnect = { host, port, code -> manualConnect(host, port, code) },
+                            logLines = logLines,
                             onOpenSettings = { showSettings = true },
                             onToggleTheme = {
                                 themeCode = if (darkTheme) "light" else "dark"
