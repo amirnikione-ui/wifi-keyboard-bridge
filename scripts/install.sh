@@ -43,7 +43,7 @@ for arg in "$@"; do
 done
 
 find_packaging() {
-  for d in "$SCRIPT_DIR/packaging" "$SCRIPT_DIR/fedora-server/packaging"; do
+  for d in "$SCRIPT_DIR/packaging" "$SCRIPT_DIR/fedora-server/packaging" "$SCRIPT_DIR/../fedora-server/packaging"; do
     if [ -d "$d" ]; then echo "$d"; return 0; fi
   done
   return 1
@@ -92,7 +92,7 @@ cp -f "$BIN_DIR/wkb" "$INSTALL_DIR/wkb"
 
 # --- uinput access -----------------------------------------------------------
 NEED_RELOGIN=0
-if [ -f /dev/uinput ] && [ -w /dev/uinput ]; then
+if [ -c /dev/uinput ] && [ -w /dev/uinput ]; then
   ok "/dev/uinput already writable for $USER"
   # Install the persistent udev rule opportunistically (only with passwordless sudo).
   if [ ! -f "$UDEV_RULE" ] && [ -n "$PACKAGING_DIR" ] && sudo -n true 2>/dev/null; then

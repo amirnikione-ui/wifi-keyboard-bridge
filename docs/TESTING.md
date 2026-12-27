@@ -73,6 +73,20 @@ screenshots alone (screenshots were used as secondary evidence).
   semantics). Focus is controlled by KWin; the server injects into whatever is
   focused — the same model as KDE Connect's remote keyboard.
 
+### Final run against the installed product
+
+After `scripts/install.sh --autostart`, the same 16 desktop checks were executed
+against the **installed systemd user service** (`wifi-keyboard-bridge.service`,
+auto-started, using the default config dir and its own TLS certificate):
+
+```
+Summary: 16/16 checks passed
+```
+
+— Konsole (2), KWrite editor (1), Chrome (10), long text (2), reconnect (1).
+Service status: `active (running)`, listening on `0.0.0.0:45790`, keyboard
+backend `uinput`, desktop entry validated with `desktop-file-validate`.
+
 ---
 
 ## 3. Not covered by automated tests on this machine (honest limits)

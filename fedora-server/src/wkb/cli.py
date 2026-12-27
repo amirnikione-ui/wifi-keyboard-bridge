@@ -214,6 +214,13 @@ def cmd_pair(args: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------- status / devices
 
 
+def cmd_show(args: argparse.Namespace) -> int:
+    """Show the pairing QR: from the running server, or start one in the foreground."""
+    if server_running():
+        return cmd_pair(argparse.Namespace(svg=None, png=None))
+    return cmd_run(argparse.Namespace(port=None, host=None, input_mode=None, quiet=False, no_qr=False))
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     try:
         resp = control_request({"cmd": "status"})
@@ -354,6 +361,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_pair.add_argument("--svg", default=None, help="also write the QR as SVG to this path")
     p_pair.add_argument("--png", default=None, help="also write the QR as PNG to this path")
     p_pair.set_defaults(func=cmd_pair)
+
+    p_show = sub.add_parser("show", help="show the pairing QR, starting the server if needed")
+    p_show.set_defaults(func=cmd_show)
 
     p_status = sub.add_parser("status", help="show server status")
     p_status.set_defaults(func=cmd_status)
