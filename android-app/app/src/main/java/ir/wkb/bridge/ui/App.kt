@@ -73,6 +73,12 @@ fun WkbApp(app: WkbApplication) {
             else -> Unit
         }
     }
+    LaunchedEffect(Unit) {
+        app.client.autoConnectLast()
+    }
+    LaunchedEffect(servers) {
+        app.client.autoConnect(servers)
+    }
 
     fun connectTo(device: ir.wkb.bridge.core.PairedDevice) {
         app.client.connect(device)

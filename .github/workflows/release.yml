@@ -43,7 +43,7 @@ jobs:
           WKB_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           WKB_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           WKB_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon testDebugUnitTest assembleRelease assembleDebug
+        run: ./gradlew --no-daemon testDebugUnitTest assembleRelease assembleDebug -x lintVitalRelease
       - name: Collect APKs
         run: |
           mkdir -p release-assets

@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.1.2 — auto-connect without scanning
+
+### Added
+- **Automatic reconnect without the QR code:** the app matches the UDP discovery
+  beacons (port 45789) against the fingerprints of already-paired laptops and
+  connects by itself whenever both devices share a network — home Wi-Fi, or the
+  laptop joined to the phone's hotspot — updating the stored IP if the laptop
+  moved to a new subnet. On launch the app also tries the most recently used
+  laptop immediately. A manual «قطع اتصال» disables auto-connect until the next
+  manual connect.
+
 ## v1.1.1 — fix: typing no longer kills the connection
 
 ### Fixed

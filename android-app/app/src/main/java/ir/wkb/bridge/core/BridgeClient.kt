@@ -82,6 +82,11 @@ class BridgeClient(private val context: Context) {
 
     @Volatile
     private var running = false
+
+    /** Cleared by a user-initiated disconnect so discovery does not immediately reconnect. */
+    @Volatile
+    private var autoConnectAllowed = true
+
     private var loopJob: Job? = null
     private var pingJob: Job? = null
 
@@ -209,15 +214,52 @@ class BridgeClient(private val context: Context) {
         log("connecting to ${device.host}:${device.port} (${device.serverName.ifEmpty { device.name }})")
         target = device
         running = true
+        autoConnectAllowed = true
         store.touch(device.id)
         loopJob = scope.launch { sessionLoop(device) }
         pingJob = scope.launch { pingLoop() }
+    }
+
+    /**
+     * Reconnects to a paired laptop by itself: matches the pairing fingerprint of
+     * the UDP beacons the server broadcasts on the local network, so the phone
+     * finds the laptop again when both join the same Wi-Fi (or the laptop joins
+     * the phone's hotspot) even if the IP address changed.
+     */
+    fun autoConnect(servers: List<DiscoveredServer>) {
+        if (!autoConnectAllowed || servers.isEmpty()) return
+        val paired = store.all()
+        for (server in servers) {
+            val device = paired.firstOrNull {
+                it.fingerprint.equals(server.fingerprint, ignoreCase = true) ||
+                    (it.host == server.host && it.port == server.port)
+            } ?: continue
+            val current = target
+            val sameAddress = current != null && current.id == device.id &&
+                current.host == server.host && current.port == server.port
+            if (running && sameAddress) return
+            val updated = device.copy(
+                host = server.host,
+                port = server.port,
+                serverName = server.name.ifEmpty { device.serverName },
+            )
+            if (updated != device) store.upsert(updated)
+            connect(updated)
+            return
+        }
+    }
+
+    /** Connects to the most recently used laptop when the app opens. */
+    fun autoConnectLast() {
+        if (!autoConnectAllowed || running) return
+        store.all().firstOrNull()?.let { connect(it) }
     }
 
     fun disconnect() {
         log("disconnected by user")
         running = false
         target = null
+        autoConnectAllowed = false
         stopJobs()
         closeCurrentSession()
         while (outbox.tryReceive().isSuccess) {
