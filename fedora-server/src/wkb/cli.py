@@ -130,6 +130,9 @@ def cmd_run(args: argparse.Namespace) -> int:
             _log(_yellow(f"bad pairing code from {data.get('peer')}"))
         elif kind == "session_closed":
             _log(f"session closed: {data.get('name')} ({data.get('peer')}) — {data.get('reason')}")
+        elif kind == "session_stats":
+            counts = ", ".join(f"{k}={v}" for k, v in sorted((data.get("frames") or {}).items())) or "none"
+            _log(f"session frames: {data.get('name')} ({data.get('peer')}) — {counts}")
         elif kind == "session_error":
             _log(_yellow(f"session error from {data.get('peer')}: {data.get('message')}"))
         elif kind == "pairing_rotated":

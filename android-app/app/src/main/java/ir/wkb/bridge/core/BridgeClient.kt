@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,6 +57,11 @@ class BridgeClient(private val context: Context) {
     private val store = DeviceStore(context)
     private val prefs = context.applicationContext.getSharedPreferences("wkb_settings", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val outbox = Channel<String>(Channel.UNLIMITED)
+
+    init {
+        scope.launch { outboxLoop() }
+    }
 
     private class Session(val socket: SSLSocket, val writer: BufferedWriter)
 
@@ -214,6 +220,9 @@ class BridgeClient(private val context: Context) {
         target = null
         stopJobs()
         closeCurrentSession()
+        while (outbox.tryReceive().isSuccess) {
+            // drop anything still queued for the closed session
+        }
         _state.value = ConnectionState.Disconnected
         _stats.value = LinkStats()
     }
@@ -261,13 +270,17 @@ class BridgeClient(private val context: Context) {
 
                 val challenge = readMessage(reader) as? ServerMessage.Challenge
                     ?: throw IllegalStateException("handshake")
-                writeLine(out, Protocol.auth(device.id, Protocol.hmacProof(device.key, challenge.nonce)))
+                synchronized(conn) {
+                    writeLine(out, Protocol.auth(device.id, Protocol.hmacProof(device.key, challenge.nonce)))
+                }
                 when (val reply = readMessage(reader)) {
                     is ServerMessage.Ok -> {
                         attempt = 0
                         lastPongAt = System.currentTimeMillis()
                         _stats.update { it.copy(connectedSince = System.currentTimeMillis()) }
-                        writeLine(out, Protocol.setting("input_mode", inputMode))
+                        synchronized(conn) {
+                            writeLine(out, Protocol.setting("input_mode", inputMode))
+                        }
                         _state.value = ConnectionState.Connected(
                             serverName = reply.server.ifEmpty { device.serverName.ifEmpty { device.name } },
                             host = device.host,
@@ -340,15 +353,31 @@ class BridgeClient(private val context: Context) {
         }
     }
 
+    /**
+     * Queues one protocol line for the socket writer. Callers run on the UI
+     * thread (typing callbacks), and Android forbids network I/O there
+     * (NetworkOnMainThreadException), so the actual write happens on [outbox].
+     */
     private fun writeRaw(line: String): Boolean {
-        val current = session ?: return false
-        return try {
+        if (session == null) return false
+        return outbox.trySend(line).isSuccess
+    }
+
+    /** Runs on the IO dispatcher: owns every socket write after the handshake. */
+    private suspend fun outboxLoop() {
+        for (line in outbox) {
+            writeNow(line)
+        }
+    }
+
+    private fun writeNow(line: String) {
+        val current = session ?: return
+        try {
             synchronized(current) {
                 current.writer.write(line)
                 current.writer.newLine()
                 current.writer.flush()
             }
-            true
         } catch (e: Exception) {
             logError("write failed", e)
             if (session === current) {
@@ -358,7 +387,6 @@ class BridgeClient(private val context: Context) {
                 } catch (_: Exception) {
                 }
             }
-            false
         }
     }
 

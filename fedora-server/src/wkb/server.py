@@ -359,6 +359,21 @@ class BridgeServer:
         return None
 
     async def _serve_session(self, session: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> str:
+        frames: dict[str, int] = {}
+        reason = await self._serve_session_loop(session, reader, writer, frames)
+        self._emit(
+            "session_stats",
+            {"name": session.get("name", ""), "peer": session.get("peer", ""), "reason": reason, "frames": frames},
+        )
+        return reason
+
+    async def _serve_session_loop(
+        self,
+        session: dict,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        frames: dict[str, int],
+    ) -> str:
         idle = max(15, int(self.config.idle_timeout_seconds))
         while True:
             try:
@@ -375,9 +390,11 @@ class BridgeServer:
                 msg = protocol.decode(line)
                 op = protocol.parse_input_event(msg)
             except protocol.ProtocolError as exc:
+                frames["bad_request"] = frames.get("bad_request", 0) + 1
                 with contextlib.suppress(Exception):
                     await self._send(writer, {"t": "error", "code": "bad_request", "msg": str(exc)})
                 continue
+            frames[op[0]] = frames.get(op[0], 0) + 1
             if op[0] == "ping":
                 with contextlib.suppress(Exception):
                     await self._send(writer, {"t": "pong"})

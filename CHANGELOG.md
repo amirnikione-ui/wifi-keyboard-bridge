@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.1.1 — fix: typing no longer kills the connection
+
+### Fixed
+- **Typing dropped the connection (`NetworkOnMainThreadException`):** every
+  `sendText`/`sendBackspace`/`sendKey` call from the Compose callbacks wrote to
+  the TLS socket on Android's main thread. Android forbids network I/O there, so
+  the write threw, the error handler closed the socket, and the app reconnected
+  in a loop — the phone keystroke that killed the session was never delivered.
+  Outgoing protocol lines now go through an unbounded `Channel` drained by a
+  coroutine on `Dispatchers.IO`; the handshake/setting writes are synchronised
+  on the same session object so lines can never interleave.
+- Server: each session now logs the frames it received
+  (`session frames: name (peer) — ping=3, text=2 …`) in `journalctl`, which is
+  what exposed the main-thread write above.
+
 ## v1.1.0 — live typing with the phone keyboard
 
 ### Added
