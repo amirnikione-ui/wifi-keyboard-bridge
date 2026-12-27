@@ -2,10 +2,23 @@
 Type=Application
 Name=WiFi Keyboard Bridge
 Name[fa]=پل کیبورد وای‌فای
-Comment=Pair an Android phone as a wireless keyboard (shows the pairing QR code)
-Comment[fa]=اتصال گوشی اندروید به‌عنوان کیبورد بی‌سیم (نمایش QR کد اتصال)
-Exec=konsole --hold --title "WiFi Keyboard Bridge" -e @WKB@ show
+Comment=Start the server — the phone app connects by itself (right-click for the pairing QR)
+Comment[fa]=روشن کردن سرور — اپ گوشی خودکار وصل می‌شود (برای QR روی آیکون راست‌کلیک کنید)
+Exec=@WKB@ start --notify
 Icon=input-keyboard
 Terminal=false
 Categories=Network;
 Keywords=keyboard;remote;android;wifi;
+Actions=Pair;Status;
+
+[Desktop Action Pair]
+Name=Show pairing QR code
+Name[fa]=نمایش QR جفت‌سازی
+Exec=konsole --hold --title "WiFi Keyboard Bridge" -e @WKB@ show
+Icon=qrcode
+
+[Desktop Action Status]
+Name=Server status
+Name[fa]=وضعیت سرور
+Exec=konsole --hold --title "WiFi Keyboard Bridge" -e @WKB@ status
+Icon=utilities-system-monitor

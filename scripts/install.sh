@@ -126,6 +126,14 @@ if [ -n "$PACKAGING_DIR" ] && [ -f "$PACKAGING_DIR/wifi-keyboard-bridge.desktop"
   chmod 644 "$DESKTOP_DIR/wifi-keyboard-bridge.desktop"
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DESKTOP_DIR" >/dev/null 2>&1 || true
   ok "Desktop launcher installed (menu: WiFi Keyboard Bridge)"
+  # Also drop a clickable icon on the desktop itself: one click starts the server
+  # and the phone app connects by itself.
+  USER_DESKTOP="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+  if [ -n "$USER_DESKTOP" ] && [ "$USER_DESKTOP" != "$HOME" ] && [ -d "$USER_DESKTOP" ]; then
+    cp -f "$DESKTOP_DIR/wifi-keyboard-bridge.desktop" "$USER_DESKTOP/wifi-keyboard-bridge.desktop"
+    chmod 0755 "$USER_DESKTOP/wifi-keyboard-bridge.desktop"
+    ok "Desktop icon installed: $USER_DESKTOP/wifi-keyboard-bridge.desktop"
+  fi
 fi
 
 # --- systemd user service ----------------------------------------------------

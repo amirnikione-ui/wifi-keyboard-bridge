@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import os
 import shutil
 import signal
 import socket
 import stat
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -348,6 +350,100 @@ def cmd_version(args: argparse.Namespace) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- start (desktop icon)
+
+
+def _notify(title: str, body: str) -> None:
+    sender = shutil.which("notify-send")
+    if not sender:
+        return
+    try:
+        subprocess.run(
+            [sender, "-a", APP_NAME, "-i", "input-keyboard", title, body],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _service_unit_installed(unit: str) -> bool:
+    systemctl = shutil.which("systemctl")
+    if not systemctl:
+        return False
+    try:
+        proc = subprocess.run(
+            [systemctl, "--user", "list-unit-files", unit],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0 and unit in proc.stdout
+
+
+def _wait_for_server(timeout: float = 8.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if server_running():
+            return True
+        time.sleep(0.25)
+    return server_running()
+
+
+def cmd_start(args: argparse.Namespace) -> int:
+    """Start the server (systemd user service if installed) so the phone can connect."""
+    unit = "wifi-keyboard-bridge.service"
+    if not server_running():
+        if _service_unit_installed(unit):
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                subprocess.run(
+                    [shutil.which("systemctl") or "systemctl", "--user", "start", unit],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=20,
+                )
+            _wait_for_server()
+        if not server_running():
+            # No service (or it refused to start): run the server detached.
+            log = paths.config_dir() / "server.log"
+            launcher = shutil.which("wkb") or str(Path.home() / ".local/bin/wkb")
+            if os.path.exists(launcher):
+                command = [launcher, "run", "--quiet"]
+            else:
+                command = [sys.executable, "-m", "wkb.cli", "run", "--quiet"]
+            try:
+                with open(log, "ab") as out:
+                    subprocess.Popen(  # noqa: S603 - headless background daemon
+                        command,
+                        stdin=subprocess.DEVNULL,
+                        stdout=out,
+                        stderr=out,
+                        start_new_session=True,
+                    )
+            except OSError as exc:
+                print(_red(f"Could not start the server: {exc}"), file=sys.stderr)
+                return 1
+            _wait_for_server()
+    if not server_running():
+        print(_red("The server did not come up."), file=sys.stderr)
+        _notify("WiFi Keyboard Bridge", "سرور روشن نشد — لاگ را در ترمینال ببینید (wkb status)")
+        return 1
+    try:
+        info = control_request({"cmd": "status"})
+    except ControlError:
+        info = {}
+    where = f"{info.get('host', '')}:{info.get('port', '')}" if info else ""
+    print(_green(f"Server is running{f' at {where}' if where else ''}."))
+    print(_dim("The Android app finds this laptop by itself on the same Wi-Fi and connects."))
+    if getattr(args, "notify", False):
+        _notify("WiFi Keyboard Bridge", f"سرور روشن شد ({where}) — اپ گوشی خودکار وصل می‌شود")
+    return 0
+
+
 # --------------------------------------------------------------------------- parser
 
 
@@ -387,6 +483,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_version = sub.add_parser("version", help="print version")
     p_version.set_defaults(func=cmd_version)
+
+    p_start = sub.add_parser("start", help="start the server in the background (desktop icon)")
+    p_start.add_argument("--notify", action="store_true", help="show a desktop notification when ready")
+    p_start.set_defaults(func=cmd_start)
     return parser
 
 

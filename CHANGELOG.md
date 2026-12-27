@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.1.3 — desktop icon that starts the server
+
+### Added
+- `wkb start [--notify]`: starts the server (systemd user service when installed,
+  otherwise a detached `wkb run --quiet`), waits until the control socket
+  answers and optionally shows a desktop notification. The KDE launcher now runs
+  it, so one click on the desktop icon / menu entry turns the server on and the
+  phone app connects by itself (discovery).
+- The installer copies the launcher onto the user's desktop (`~/Desktop`) as
+  well; right-click actions show the pairing QR code or the server status.
+
 ## v1.1.2 — auto-connect without scanning
 
 ### Added
