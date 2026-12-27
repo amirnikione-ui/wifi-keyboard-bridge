@@ -76,6 +76,15 @@ data class WkbStrings(
     val mouseLeft: String,
     val mouseRight: String,
     val mouseDrag: String,
+    val mouseSpeed: String,
+    val editorTitle: String,
+    val editorUndo: String,
+    val editorClear: String,
+    val toolPen: String,
+    val toolArrow: String,
+    val toolRect: String,
+    val toolCircle: String,
+    val editorSend: String,
 )
 
 val FaStrings = WkbStrings(
@@ -152,6 +161,15 @@ val FaStrings = WkbStrings(
     mouseLeft = "کلیک چپ",
     mouseRight = "کلیک راست",
     mouseDrag = "کشیدن",
+    mouseSpeed = "سرعت موس",
+    editorTitle = "ویرایش عکس",
+    editorUndo = "واگرد",
+    editorClear = "پاک کردن همه",
+    toolPen = "قلم",
+    toolArrow = "فلش",
+    toolRect = "کادر",
+    toolCircle = "دایره",
+    editorSend = "ارسال به لپ‌تاپ",
 )
 
 val EnStrings = WkbStrings(
@@ -228,6 +246,15 @@ val EnStrings = WkbStrings(
     mouseLeft = "Left click",
     mouseRight = "Right click",
     mouseDrag = "Drag",
+    mouseSpeed = "Mouse speed",
+    editorTitle = "Edit photo",
+    editorUndo = "Undo",
+    editorClear = "Clear all",
+    toolPen = "Pen",
+    toolArrow = "Arrow",
+    toolRect = "Box",
+    toolCircle = "Circle",
+    editorSend = "Send to laptop",
 )
 
 val LocalStrings = staticCompositionLocalOf { FaStrings }

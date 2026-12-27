@@ -365,6 +365,36 @@ class Clipboard:
         time.sleep(0.08)
 
 
+def _to_png(data: bytes, mime: str) -> tuple[bytes, str]:
+    """Re-encodes any picture as PNG; falls back to the original bytes."""
+    if mime == "image/png":
+        return data, mime
+    try:
+        import io
+
+        from PIL import Image
+
+        with Image.open(io.BytesIO(data)) as image:
+            out = io.BytesIO()
+            image.convert("RGBA").save(out, format="PNG")
+            return out.getvalue(), "image/png"
+    except Exception:
+        pass
+    for tool in ("magick", "convert"):
+        binary = shutil.which(tool)
+        if not binary:
+            continue
+        try:
+            proc = subprocess.run(
+                [binary, "-", "PNG:-"], input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10
+            )
+            if proc.returncode == 0 and proc.stdout[:8] == b"\x89PNG\r\n\x1a\n":
+                return proc.stdout, "image/png"
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return data, mime
+
+
 class Injector:
     """High level input injector: turns protocol operations into real input."""
 
@@ -461,13 +491,15 @@ class Injector:
     def send_file(self, path: str, mime: str) -> None:
         """Put a file the phone sent on the clipboard and paste it into the focused app.
 
-        Images go on as image data (browsers attach them to AI chats and mail),
-        anything else as a file URI list (file managers, Telegram, editors).
+        Images go on as PNG data — Chromium (and with it every web chat) only
+        reads image/png from the clipboard — anything else as a file URI list
+        (file managers, Telegram, editors).
         """
         with self._lock:
             data = Path(path).read_bytes()
             if mime.startswith("image/"):
-                self.clipboard.set_data(data, mime)
+                png, png_mime = _to_png(data, mime)
+                self.clipboard.set_data(png, png_mime)
             else:
                 self.clipboard.set_data(("file://" + quote(path) + "\r\n").encode("utf-8"), "text/uri-list")
             time.sleep(max(0, int(self.config.paste_delay_ms)) / 1000.0)

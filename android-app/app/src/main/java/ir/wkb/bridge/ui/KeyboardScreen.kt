@@ -103,6 +103,7 @@ fun KeyboardScreen(
     onSendClick: (String) -> Unit = {},
     onSendButton: (String, Boolean) -> Unit = { _, _ -> },
     onSendFile: (String, String, ByteArray) -> Unit = { _, _, _ -> },
+    mouseSpeed: Float = 1f,
 ) {
     val strings = LocalStrings.current
     val haptics = LocalHapticFeedback.current
@@ -127,18 +128,48 @@ fun KeyboardScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var attachError by remember { mutableStateOf("") }
+    var editBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var editName by remember { mutableStateOf("image.png") }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            scope.launch {
-                val picked = withContext(Dispatchers.IO) { readPickedFile(context, uri) }
-                if (picked == null) {
-                    attachError = strings.attachTooBig
-                } else {
-                    attachError = ""
-                    onSendFile(picked.first, picked.second, picked.third)
+            val mime = context.contentResolver.getType(uri) ?: ""
+            val pickedName = displayNameOf(context, uri)
+            if (mime.startsWith("image/")) {
+                scope.launch {
+                    val bitmap = withContext(Dispatchers.IO) { decodePickedImage(context, uri) }
+                    if (bitmap == null) {
+                        attachError = strings.attachTooBig
+                    } else {
+                        attachError = ""
+                        editName = pickedName
+                        editBitmap = bitmap
+                    }
+                }
+            } else {
+                scope.launch {
+                    val picked = withContext(Dispatchers.IO) { readPickedFile(context, uri) }
+                    if (picked == null) {
+                        attachError = strings.attachTooBig
+                    } else {
+                        attachError = ""
+                        onSendFile(picked.first, picked.second, picked.third)
+                    }
                 }
             }
         }
+    }
+
+    val editing = editBitmap
+    if (editing != null) {
+        ImageEditorScreen(
+            bitmap = editing,
+            onCancel = { editBitmap = null },
+            onSend = { png ->
+                editBitmap = null
+                onSendFile("annotated-" + editName, "image/png", png)
+            },
+        )
+        return
     }
 
     fun mods(): List<String> = buildList {
@@ -392,6 +423,7 @@ fun KeyboardScreen(
                     onScroll = onSendScroll,
                     onClick = onSendClick,
                     onClickButton = onSendButton,
+                    speed = mouseSpeed,
                 )
 
                 Ltr {
@@ -783,6 +815,7 @@ private fun TrackpadArea(
     onScroll: (Int, Int) -> Unit,
     onClick: (String) -> Unit,
     onClickButton: (String, Boolean) -> Unit,
+    speed: Float = 1f,
 ) {
     val strings = LocalStrings.current
     Surface(
@@ -793,7 +826,7 @@ private fun TrackpadArea(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) {
+                .pointerInput(speed) {
                     awaitPointerEventScope {
                         var mode = 0 // 0 idle, 1 pointer drag, 2 two-finger scroll
                         var moved = 0f
@@ -828,8 +861,8 @@ private fun TrackpadArea(
                                 moved += delta.getDistance()
                                 if (delta != Offset.Zero) {
                                     onMove(
-                                        (delta.x * POINTER_SCALE).roundToInt(),
-                                        (delta.y * POINTER_SCALE).roundToInt(),
+                                        (delta.x * POINTER_SCALE * speed).roundToInt(),
+                                        (delta.y * POINTER_SCALE * speed).roundToInt(),
                                     )
                                 }
                             } else if (mode == 2) {
@@ -959,4 +992,14 @@ private fun readPickedFile(context: Context, uri: Uri): Triple<String, String, B
     val bytes = buffer.toByteArray()
     if (bytes.isEmpty()) return null
     return Triple(name, mime, bytes)
+}
+
+private fun displayNameOf(context: Context, uri: Uri): String {
+    var name = "file"
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) name = cursor.getString(0) ?: name
+        }
+    }
+    return name
 }

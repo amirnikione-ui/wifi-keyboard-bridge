@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.1.5 — photo fixes, image editor, mouse speed, inset fixes
+
+### Fixed
+- **Photos sent from the phone did not appear in the input:** the app uploaded
+  phone screenshots as `image/jpeg` and the server put them on the clipboard
+  with that type. Chromium (and every web chat running in it) only reads
+  `image/png` from the clipboard, so the paste was silently empty. The server
+  now re-encodes any picture to PNG (Pillow, or ImageMagick as a fallback)
+  before putting it on the clipboard; verified end-to-end with a real JPEG in
+  Chrome.
+- The main screen no longer draws under the system status bar (`systemBarsPadding`).
+
+### Added
+- **Image editor before sending:** picking a photo opens an editor — draw with
+  a pen, add arrows, boxes and circles, choose colour (red/yellow/green/blue/
+  white/black) and line thickness, undo or clear, then «ارسال به لپ‌تاپ». The
+  annotated picture is baked into a PNG and sent.
+- **Mouse speed** slider in Settings (0.4×–2.5×) that scales the touchpad
+  pointer movement.
+
 ## v1.1.4 — touchpad and photo/file attachment
 
 ### Added

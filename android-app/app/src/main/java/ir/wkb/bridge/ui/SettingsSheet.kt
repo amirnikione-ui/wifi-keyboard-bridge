@@ -16,6 +16,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -29,9 +30,11 @@ fun SettingsSheet(
     langCode: String,
     themeCode: String,
     inputMode: String,
+    mouseSpeed: Float,
     onSelectLang: (String) -> Unit,
     onSelectTheme: (String) -> Unit,
     onSelectInputMode: (String) -> Unit,
+    onSelectMouseSpeed: (Float) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val strings = LocalStrings.current
@@ -59,6 +62,31 @@ fun SettingsSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = langCode == "fa", onClick = { onSelectLang("fa") }, label = { Text("فارسی") })
                 FilterChip(selected = langCode == "en", onClick = { onSelectLang("en") }, label = { Text("English") })
+            }
+
+            Text(strings.mouseSpeed, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "0.4×",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Slider(
+                    value = mouseSpeed,
+                    onValueChange = onSelectMouseSpeed,
+                    valueRange = 0.4f..2.5f,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                )
+                Text(
+                    "2.5×",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    String.format(java.util.Locale.US, "%.1f×", mouseSpeed),
+                    style = MaterialTheme.typography.labelLarge,
+                )
             }
 
             Text(strings.pasteMode, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

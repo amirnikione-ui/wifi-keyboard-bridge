@@ -175,6 +175,19 @@ def _tiny_png() -> bytes:
     )
 
 
+def _tiny_jpeg() -> bytes | None:
+    """A valid 8x8 JPEG; skipped when Pillow is not installed."""
+    try:
+        import io
+
+        from PIL import Image
+    except Exception:
+        return None
+    out = io.BytesIO()
+    Image.new("RGB", (8, 8), (200, 30, 30)).save(out, format="JPEG")
+    return out.getvalue()
+
+
 PAGE = """<!doctype html>
 <html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>WKB Test Page</title>
 <style>body{font-family:sans-serif;margin:40px;background:#fff}
@@ -347,6 +360,21 @@ def test_chrome(client: BridgeClient, workdir: Path) -> None:
             timeout=6,
         )
         record("chrome: photo pasted as an image attachment", bool(ok), f"pasted={server.state.get('pasted')!r}")
+
+        # a JPEG (camera/phone screenshot) must reach the page as a PNG image
+        jpeg = _tiny_jpeg()
+        if jpeg is None:
+            record("chrome: JPEG photo pasted as PNG (skipped, no Pillow)", True, "skipped")
+        else:
+            server.state["pasted"] = []
+            client.send_file("shot.jpg", "image/jpeg", jpeg)
+            ok = wait_for(
+                lambda: any(
+                    str(f.get("type", "")) == "image/png" for f in (server.state.get("pasted") or [])
+                ),
+                timeout=6,
+            )
+            record("chrome: JPEG photo pasted as PNG", bool(ok), f"pasted={server.state.get('pasted')!r}")
     finally:
         proc.terminate()
         try:

@@ -36,6 +36,7 @@ fun WkbApp(app: WkbApplication) {
     var langCode by remember { mutableStateOf(prefs.getString("lang", "fa") ?: "fa") }
     var themeCode by remember { mutableStateOf(prefs.getString("theme", "system") ?: "system") }
     var inputMode by remember { mutableStateOf(prefs.getString("input_mode", "auto") ?: "auto") }
+    var mouseSpeed by remember { mutableStateOf(prefs.getFloat("mouse_speed", 1f)) }
     var screen by remember { mutableStateOf("connect") }
     var showScanner by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -146,6 +147,7 @@ fun WkbApp(app: WkbApplication) {
                             onSendClick = { button -> app.client.sendClick(button) },
                             onSendButton = { button, down -> app.client.sendButton(button, down) },
                             onSendFile = { name, mime, data -> app.client.sendFile(name, mime, data) },
+                            mouseSpeed = mouseSpeed,
                         )
 
                         else -> ConnectScreen(
@@ -179,6 +181,7 @@ fun WkbApp(app: WkbApplication) {
                     langCode = langCode,
                     themeCode = themeCode,
                     inputMode = inputMode,
+                    mouseSpeed = mouseSpeed,
                     onSelectLang = {
                         langCode = it
                         save("lang", it)
@@ -191,6 +194,10 @@ fun WkbApp(app: WkbApplication) {
                         inputMode = it
                         save("input_mode", it)
                         app.client.inputMode = it
+                    },
+                    onSelectMouseSpeed = {
+                        mouseSpeed = it
+                        prefs.edit().putFloat("mouse_speed", it).apply()
                     },
                     onDismiss = { showSettings = false },
                 )
