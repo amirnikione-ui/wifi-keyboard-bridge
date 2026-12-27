@@ -1,0 +1,448 @@
+"""The LAN server: TLS listener, pairing, discovery beacon and control socket."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import contextlib
+import json
+import os
+import queue
+import secrets
+import socket
+import ssl
+import threading
+import time
+from pathlib import Path
+from typing import Callable
+
+from . import PROTOCOL_VERSION, addresses, protocol, tls
+from .config import INPUT_MODES, Config, save_config
+from .devices import DeviceStore
+from .injector import Injector
+from .pairing import PairingCode
+from .paths import control_socket
+
+EventCallback = Callable[[str, dict], None]
+
+
+class BridgeServer:
+    def __init__(
+        self,
+        config: Config,
+        config_path: Path,
+        cert_path: Path,
+        key_path: Path,
+        devices: DeviceStore,
+        pairing: PairingCode,
+        injector: Injector,
+        on_event: EventCallback | None = None,
+    ) -> None:
+        self.config = config
+        self.config_path = Path(config_path)
+        self.cert_path = Path(cert_path)
+        self.key_path = Path(key_path)
+        self.devices = devices
+        self.pairing = pairing
+        self.injector = injector
+        self.on_event = on_event or (lambda _kind, _data: None)
+        self.hostname = socket.gethostname()
+        self.fp = tls.cert_fingerprint(self.cert_path)
+
+        self._server: asyncio.AbstractServer | None = None
+        self._control: asyncio.AbstractServer | None = None
+        self._tasks: list[asyncio.Task] = []
+        self._sessions: dict[int, dict] = {}
+        self._writers: dict[str, set[asyncio.StreamWriter]] = {}
+        self._pending = 0
+        self._pair_failures: list[float] = []
+        self._op_queue: queue.Queue = queue.Queue()
+        self._worker: threading.Thread | None = None
+        self._worker_stop = threading.Event()
+        self._stop_event: asyncio.Event | None = None
+        self._started_at = time.time()
+        self._next_session_id = 1
+
+    # -- lifecycle -----------------------------------------------------------
+    @property
+    def running(self) -> bool:
+        return self._server is not None and self._server.is_serving()
+
+    async def start(self) -> None:
+        self._stop_event = asyncio.Event()
+        ctx = tls.make_server_context(self.cert_path, self.key_path)
+        self._server = await asyncio.start_server(
+            self._handle_client,
+            host=self.config.bind_host,
+            port=int(self.config.port),
+            ssl=ctx,
+            reuse_address=True,
+        )
+        sock_path = control_socket()
+        with contextlib.suppress(FileNotFoundError):
+            sock_path.unlink()
+        self._control = await asyncio.start_unix_server(self._handle_control, path=str(sock_path))
+        os.chmod(sock_path, 0o600)
+
+        self._worker_stop.clear()
+        self._worker = threading.Thread(target=self._injector_loop, name="wkb-injector", daemon=True)
+        self._worker.start()
+        self._tasks = [
+            asyncio.create_task(self._beacon_loop(), name="wkb-beacon"),
+            asyncio.create_task(self._pairing_watch_loop(), name="wkb-pairing"),
+        ]
+        self._emit("started", self.status())
+
+    async def stop(self) -> None:
+        for task in self._tasks:
+            task.cancel()
+        for task in self._tasks:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        for writer in [w for ws in self._writers.values() for w in ws]:
+            with contextlib.suppress(Exception):
+                writer.close()
+        if self._server is not None:
+            self._server.close()
+            with contextlib.suppress(Exception):
+                await self._server.wait_closed()
+            self._server = None
+        if self._control is not None:
+            self._control.close()
+            with contextlib.suppress(Exception):
+                await self._control.wait_closed()
+            self._control = None
+        with contextlib.suppress(FileNotFoundError):
+            control_socket().unlink()
+        self._worker_stop.set()
+        if self._worker is not None:
+            self._worker.join(timeout=3)
+            self._worker = None
+        self.injector.close()
+        self._emit("stopped", {})
+
+    def _emit(self, kind: str, data: dict) -> None:
+        try:
+            self.on_event(kind, data)
+        except Exception:
+            pass
+
+    # -- pairing / status ----------------------------------------------------
+    def pairing_payload(self) -> str:
+        code = self.pairing.current()
+        host = self.config.advertised_host or addresses.primary_ip()
+        return f"wkb://pair?h={host}&p={int(self.config.port)}&c={code}&f={self.fp}"
+
+    def status(self) -> dict:
+        return {
+            "running": self.running,
+            "name": self.hostname,
+            "port": int(self.config.port),
+            "fingerprint": self.fp,
+            "addresses": addresses.local_addresses(),
+            "host": self.config.advertised_host or addresses.primary_ip(),
+            "devices": self.devices.list(),
+            "sessions": [
+                {
+                    "id": s["id"],
+                    "device_id": s["device_id"],
+                    "name": s["name"],
+                    "peer": s["peer"],
+                    "connected_at": s["connected_at"],
+                }
+                for s in self._sessions.values()
+            ],
+            "input_mode": self.injector.input_mode,
+            "keyboard_backend": self.injector.backend_name,
+            "pairing_expires_in": self.pairing.seconds_left(),
+            "uptime": int(time.time() - self._started_at),
+        }
+
+    # -- injector worker thread ---------------------------------------------
+    def _injector_loop(self) -> None:
+        while not self._worker_stop.is_set():
+            try:
+                first = self._op_queue.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            batch = [first]
+            deadline = time.monotonic() + 0.008
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                try:
+                    batch.append(self._op_queue.get(timeout=remaining))
+                except queue.Empty:
+                    break
+            for op in protocol.reduce_ops(batch):
+                try:
+                    self.injector.execute(op)
+                    if op[0] == "setting":
+                        self.config.input_mode = op[2]
+                        with contextlib.suppress(OSError):
+                            save_config(self.config, self.config_path)
+                        self._emit("setting", {"input_mode": op[2]})
+                except Exception as exc:  # keep serving even if one injection fails
+                    self._emit("error", {"message": str(exc)})
+
+    # -- network loops -------------------------------------------------------
+    def discovery_payload(self) -> bytes:
+        return protocol.encode(
+            {
+                "t": "wkb",
+                "v": PROTOCOL_VERSION,
+                "name": self.hostname,
+                "port": int(self.config.port),
+                "fp": self.fp,
+            }
+        )
+
+    async def _pairing_watch_loop(self) -> None:
+        while True:
+            await asyncio.sleep(5)
+            if self.pairing.seconds_left() == 0:
+                self._emit("pairing_rotated", {"code": self.pairing.current()})
+
+    async def _beacon_loop(self) -> None:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.setblocking(False)
+        broadcasts: list[str] = []
+        last_refresh = 0.0
+        try:
+            while True:
+                now = time.monotonic()
+                if now - last_refresh > 10:
+                    broadcasts = addresses.broadcast_addresses()
+                    last_refresh = now
+                payload = self.discovery_payload()
+                for addr in broadcasts:
+                    with contextlib.suppress(OSError):
+                        sock.sendto(payload, (addr, int(self.config.discovery_port)))
+                await asyncio.sleep(max(0.5, float(self.config.discovery_interval_seconds)))
+        except asyncio.CancelledError:
+            raise
+        finally:
+            sock.close()
+
+    # -- client handling -----------------------------------------------------
+    async def _send(self, writer: asyncio.StreamWriter, message: dict) -> None:
+        writer.write(protocol.encode(message))
+        await writer.drain()
+
+    async def _handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        peer = writer.get_extra_info("peername") or ("?", 0)
+        peer_str = f"{peer[0]}:{peer[1]}" if isinstance(peer, tuple) and len(peer) >= 2 else str(peer)
+        session: dict | None = None
+        if self._pending >= int(self.config.max_pending_clients):
+            with contextlib.suppress(Exception):
+                await self._send(writer, {"t": "error", "code": "busy"})
+            writer.close()
+            return
+        self._pending += 1
+        try:
+            session = await self._authenticate(reader, writer, peer_str)
+            if session is not None:
+                await self._serve_session(session, reader, writer)
+        except (asyncio.TimeoutError, ConnectionError, OSError, ssl.SSLError):
+            pass
+        except asyncio.CancelledError:
+            raise
+        finally:
+            self._pending = max(0, self._pending - 1)
+            if session is not None:
+                self._drop_session(session)
+            with contextlib.suppress(Exception):
+                writer.close()
+            with contextlib.suppress(Exception):
+                await writer.wait_closed()
+
+    def _register_session(self, device: dict, peer_str: str, writer: asyncio.StreamWriter) -> dict:
+        session = {
+            "id": self._next_session_id,
+            "device_id": device["id"],
+            "name": device.get("name", "Android device"),
+            "peer": peer_str,
+            "connected_at": time.time(),
+            "writer": writer,
+        }
+        self._next_session_id += 1
+        self._sessions[session["id"]] = session
+        self._writers.setdefault(device["id"], set()).add(writer)
+        return session
+
+    def _drop_session(self, session: dict) -> None:
+        removed = self._sessions.pop(session["id"], None)
+        if removed is None:
+            return
+        writers = self._writers.get(session["device_id"])
+        if writers is not None:
+            writers.discard(session["writer"])
+            if not writers:
+                self._writers.pop(session["device_id"], None)
+        self._emit("disconnected", {"name": session["name"], "peer": session["peer"]})
+
+    async def _authenticate(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, peer_str: str) -> dict | None:
+        nonce = secrets.token_bytes(32)
+        await self._send(
+            writer,
+            {"t": "challenge", "v": PROTOCOL_VERSION, "nonce": base64.b64encode(nonce).decode("ascii")},
+        )
+        line = await asyncio.wait_for(reader.readline(), timeout=10)
+        if not line:
+            return None
+        try:
+            msg = protocol.decode(line)
+        except protocol.ProtocolError:
+            await self._send(writer, {"t": "error", "code": "bad_request"})
+            return None
+        kind = msg.get("t")
+        if kind == "pair":
+            code = msg.get("code")
+            now = time.monotonic()
+            self._pair_failures = [t for t in self._pair_failures if now - t < 60]
+            if len(self._pair_failures) >= 5:
+                await self._send(writer, {"t": "error", "code": "rate_limited", "msg": "Too many attempts"})
+                await asyncio.sleep(1.0)
+                return None
+            if not isinstance(code, str) or not self.pairing.verify(code):
+                self._pair_failures.append(now)
+                await self._send(writer, {"t": "error", "code": "invalid_code", "msg": "Invalid or expired pairing code"})
+                self._emit("pair_failed", {"peer": peer_str})
+                return None
+            name = msg.get("name") if isinstance(msg.get("name"), str) else "Android device"
+            device, key = self.devices.add(name)
+            self.pairing.invalidate()
+            self._pair_failures.clear()
+            session = self._register_session(device, peer_str, writer)
+            await self._send(
+                writer,
+                {
+                    "t": "paired",
+                    "id": device["id"],
+                    "key": key,
+                    "name": device["name"],
+                    "server": self.hostname,
+                    "fp": self.fp,
+                },
+            )
+            self._emit("paired", {"id": device["id"], "name": device["name"], "peer": peer_str})
+            return session
+        if kind == "auth":
+            device_id = msg.get("id")
+            proof = msg.get("proof")
+            ok = (
+                isinstance(device_id, str)
+                and isinstance(proof, str)
+                and self.devices.verify_proof(device_id, nonce, proof)
+            )
+            if not ok:
+                await self._send(writer, {"t": "error", "code": "auth_failed", "msg": "Unknown device or bad credentials"})
+                self._emit("auth_failed", {"peer": peer_str})
+                return None
+            device = self.devices.get(device_id)
+            if device is None:
+                await self._send(writer, {"t": "error", "code": "auth_failed"})
+                return None
+            self.devices.touch(device_id)
+            session = self._register_session(device, peer_str, writer)
+            await self._send(writer, {"t": "ok", "name": self.hostname})
+            self._emit("connected", {"name": device.get("name", ""), "peer": peer_str, "id": device_id})
+            return session
+        await self._send(writer, {"t": "error", "code": "bad_request"})
+        return None
+
+    async def _serve_session(self, session: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        idle = max(15, int(self.config.idle_timeout_seconds))
+        while True:
+            try:
+                line = await asyncio.wait_for(reader.readline(), timeout=idle)
+            except asyncio.TimeoutError:
+                return
+            if not line:
+                return
+            if len(line) > protocol.MAX_FRAME_BYTES:
+                return
+            try:
+                msg = protocol.decode(line)
+                op = protocol.parse_input_event(msg)
+            except protocol.ProtocolError as exc:
+                with contextlib.suppress(Exception):
+                    await self._send(writer, {"t": "error", "code": "bad_request", "msg": str(exc)})
+                continue
+            if op[0] == "ping":
+                with contextlib.suppress(Exception):
+                    await self._send(writer, {"t": "pong"})
+                continue
+            self._op_queue.put(op)
+
+    # -- control socket ------------------------------------------------------
+    def _close_device_sessions(self, device_id: str) -> int:
+        closed = 0
+        for writer in list(self._writers.get(device_id, set())):
+            with contextlib.suppress(Exception):
+                writer.close()
+            closed += 1
+        return closed
+
+    def _control_command(self, cmd: dict) -> dict:
+        name = cmd.get("cmd")
+        if name == "pairing":
+            return {
+                "ok": True,
+                "payload": self.pairing_payload(),
+                "host": self.config.advertised_host or addresses.primary_ip(),
+                "port": int(self.config.port),
+                "code": self.pairing.current(),
+                "fp": self.fp,
+                "server": self.hostname,
+                "addresses": addresses.local_addresses(),
+                "expires_in": self.pairing.seconds_left(),
+            }
+        if name == "status":
+            return {"ok": True, **self.status()}
+        if name == "setting":
+            key = cmd.get("key")
+            value = cmd.get("value")
+            if key != "input_mode":
+                return {"ok": False, "error": "unknown setting"}
+            if value not in INPUT_MODES:
+                return {"ok": False, "error": "invalid input_mode"}
+            try:
+                self.injector.set_input_mode(value)
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)}
+            self.config.input_mode = value
+            with contextlib.suppress(OSError):
+                save_config(self.config, self.config_path)
+            return {"ok": True, "input_mode": value}
+        if name == "revoke":
+            device_id = str(cmd.get("id") or "")
+            removed = self.devices.remove(device_id)
+            closed = self._close_device_sessions(device_id)
+            return {"ok": True, "removed": removed, "closed_sessions": closed}
+        if name == "revoke_all":
+            closed = sum(self._close_device_sessions(did) for did in list(self._writers))
+            count = self.devices.clear()
+            return {"ok": True, "removed": count, "closed_sessions": closed}
+        if name == "rotate_code":
+            self.pairing.rotate()
+            return {"ok": True, "payload": self.pairing_payload(), "code": self.pairing.current()}
+        return {"ok": False, "error": "unknown command"}
+
+    async def _handle_control(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            line = await asyncio.wait_for(reader.readline(), timeout=5)
+            cmd = json.loads(line.decode("utf-8")) if line else {}
+            if not isinstance(cmd, dict):
+                cmd = {}
+            resp = self._control_command(cmd)
+        except Exception as exc:
+            resp = {"ok": False, "error": str(exc)}
+        with contextlib.suppress(Exception):
+            writer.write(protocol.encode(resp))
+            await writer.drain()
+        with contextlib.suppress(Exception):
+            writer.close()
+            await writer.wait_closed()

@@ -1,0 +1,18 @@
+[Unit]
+Description=WiFi Keyboard Bridge (Android → Fedora wireless keyboard)
+Documentation=https://github.com/amirnikione-ui/wifi-keyboard-bridge
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/wkb run --quiet
+Restart=on-failure
+RestartSec=2
+Environment=PYTHONUNBUFFERED=1
+# wl-copy needs the Wayland socket of the desktop session; systemd imports
+# WAYLAND_DISPLAY for Plasma sessions, and the injector also falls back to
+# discovering /run/user/<uid>/wayland-*.
+
+[Install]
+WantedBy=graphical-session.target

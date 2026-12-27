@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+# Build output
+dist/
+build/
+*.apk
+*.aab
+*.tar.gz
+
+# Android / Gradle
+android-app/.gradle/
+android-app/.idea/
+android-app/local.properties
+android-app/**/build/
+*.iml
+*.keystore
+*.jks
+
+# Editors / OS
+.DS_Store
+*.swp
+.vscode/
+
+# Capy thread metadata
+.capy-managed.json

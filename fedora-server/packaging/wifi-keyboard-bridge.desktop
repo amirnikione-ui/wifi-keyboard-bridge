@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=WiFi Keyboard Bridge
+Name[fa]=پل کیبورد وای‌فای
+Comment=Pair an Android phone as a wireless keyboard (shows the pairing QR code)
+Comment[fa]=اتصال گوشی اندروید به‌عنوان کیبورد بی‌سیم (نمایش QR کد اتصال)
+Exec=konsole --hold --title "WiFi Keyboard Bridge" -e bash -lc '@WKB@ pair 2>/dev/null || @WKB@ run'
+Icon=input-keyboard
+Terminal=false
+Categories=Utility;Network;
+Keywords=keyboard;remote;android;wifi;

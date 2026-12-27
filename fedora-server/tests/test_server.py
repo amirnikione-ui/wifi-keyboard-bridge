@@ -1,0 +1,315 @@
+import asyncio
+import base64
+import hashlib
+import hmac
+import json
+import os
+import socket
+import ssl
+import tempfile
+import unittest
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from wkb import keymap, paths, protocol, tls
+from wkb.config import Config
+from wkb.control import control_request
+from wkb.devices import DeviceStore
+from wkb.pairing import PairingCode
+from wkb.server import BridgeServer
+
+
+class FakeInjector:
+    def __init__(self) -> None:
+        self.input_mode = "auto"
+        self.backend_name = "fake"
+        self.executed: list[tuple] = []
+        self.closed = False
+
+    def execute(self, op: tuple) -> None:
+        self.executed.append(op)
+        if op[0] == "setting":
+            self.set_input_mode(op[2])
+
+    def set_input_mode(self, mode: str) -> None:
+        if mode not in ("auto", "ctrl+v", "ctrl+shift+v", "keystrokes"):
+            raise ValueError(f"unsupported input mode: {mode}")
+        self.input_mode = mode
+
+    def close(self) -> None:
+        self.closed = True
+
+    def texts(self) -> str:
+        return "".join(op[1] for op in self.executed if op[0] == "text")
+
+
+def _free_port() -> int:
+    import socket
+
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+class ServerTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old_env = os.environ.get("WKB_CONFIG_DIR")
+        os.environ["WKB_CONFIG_DIR"] = self.tmp.name
+        self.hostname = "wkb-test"
+        self.cert = Path(self.tmp.name) / "cert.pem"
+        self.key = Path(self.tmp.name) / "key.pem"
+        tls.ensure_cert(self.cert, self.key, self.hostname, ["127.0.0.1"])
+        self.fp = tls.cert_fingerprint(self.cert)
+        self.port = _free_port()
+        self.cfg = Config(
+            port=self.port,
+            discovery_port=_free_port(),
+            bind_host="127.0.0.1",
+            advertised_host="127.0.0.1",
+            pairing_ttl_seconds=600,
+        )
+        self.cfg_path = Path(self.tmp.name) / "config.json"
+        self.devices = DeviceStore(Path(self.tmp.name) / "devices.json")
+        self.pairing = PairingCode(600)
+        self.injector = FakeInjector()
+        self.server = BridgeServer(
+            self.cfg, self.cfg_path, self.cert, self.key, self.devices, self.pairing, self.injector
+        )
+        await self.server.start()
+
+    async def asyncTearDown(self):
+        await self.server.stop()
+        if self.old_env is None:
+            os.environ.pop("WKB_CONFIG_DIR", None)
+        else:
+            os.environ["WKB_CONFIG_DIR"] = self.old_env
+        self.tmp.cleanup()
+
+    # -- helpers -------------------------------------------------------------
+    def parse_payload(self, payload: str) -> dict:
+        parsed = urlparse(payload)
+        self.assertEqual(parsed.scheme, "wkb")
+        self.assertEqual(parsed.netloc, "pair")
+        q = parse_qs(parsed.query)
+        return {k: v[0] for k, v in q.items()}
+
+    def client_ssl_context(self) -> ssl.SSLContext:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+
+    async def open(self, expected_fp: str | None = None):
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.port, ssl=self.client_ssl_context())
+        ssl_obj = writer.get_extra_info("ssl_object")
+        der = ssl_obj.getpeercert(binary_form=True)
+        actual = hashlib.sha256(der).hexdigest()
+        self.assertEqual(actual, expected_fp or self.fp)
+        challenge = await self.read(reader)
+        self.assertEqual(challenge["t"], "challenge")
+        return reader, writer, base64.b64decode(challenge["nonce"])
+
+    async def read(self, reader) -> dict:
+        line = await asyncio.wait_for(reader.readline(), timeout=5)
+        self.assertTrue(line, "connection closed unexpectedly")
+        return json.loads(line)
+
+    async def send(self, writer, msg: dict) -> None:
+        writer.write(protocol.encode(msg))
+        await writer.drain()
+
+    async def wait_for(self, predicate, timeout: float = 3.0):
+        deadline = asyncio.get_running_loop().time() + timeout
+        while asyncio.get_running_loop().time() < deadline:
+            if predicate():
+                return True
+            await asyncio.sleep(0.01)
+        return False
+
+    # -- tests ---------------------------------------------------------------
+    async def test_pairing_payload_format(self):
+        payload = self.server.pairing_payload()
+        self.assertTrue(payload.startswith("wkb://pair?"))
+        fields = self.parse_payload(payload)
+        self.assertEqual(fields["h"], "127.0.0.1")
+        self.assertEqual(fields["p"], str(self.port))
+        self.assertEqual(fields["f"], self.fp)
+        self.assertEqual(fields["c"], self.pairing.current())
+        self.assertEqual(len(fields["c"]), 6)
+
+    async def test_discovery_payload(self):
+        data = json.loads(self.server.discovery_payload().decode())
+        self.assertEqual(data["t"], "wkb")
+        self.assertEqual(data["port"], self.port)
+        self.assertEqual(data["fp"], self.fp)
+        self.assertEqual(data["v"], 1)
+
+    async def test_wrong_code_rejected(self):
+        reader, writer, _ = await self.open()
+        code = self.pairing.current()
+        wrong = "000000" if code != "000000" else "111111"
+        await self.send(writer, {"t": "pair", "code": wrong, "name": "Intruder"})
+        reply = await self.read(reader)
+        self.assertEqual(reply["t"], "error")
+        self.assertEqual(reply["code"], "invalid_code")
+        self.assertEqual(len(self.devices), 0)
+        writer.close()
+
+    async def test_pair_then_authenticate(self):
+        reader, writer, _ = await self.open()
+        old_code = self.pairing.current()
+        await self.send(writer, {"t": "pair", "code": old_code, "name": "Pixel 8"})
+        reply = await self.read(reader)
+        self.assertEqual(reply["t"], "paired")
+        device_id, key = reply["id"], reply["key"]
+        self.assertEqual(reply["name"], "Pixel 8")
+        self.assertEqual(reply["fp"], self.fp)
+        self.assertEqual(reply["server"], socket.gethostname())
+        self.assertEqual(len(self.devices), 1)
+        # The one-time code is invalidated after a successful pairing.
+        self.assertFalse(self.pairing.verify(old_code))
+        writer.close()
+        await asyncio.sleep(0.05)
+
+        reader, writer, nonce = await self.open()
+        proof = hmac.new(base64.b64decode(key), nonce, hashlib.sha256).hexdigest()
+        await self.send(writer, {"t": "auth", "id": device_id, "proof": proof})
+        reply = await self.read(reader)
+        self.assertEqual(reply["t"], "ok")
+        self.assertEqual(len(self.server.status()["sessions"]), 1)
+        writer.close()
+        await asyncio.sleep(0.05)
+        self.assertEqual(len(self.server.status()["sessions"]), 0)
+
+    async def test_bad_proof_rejected(self):
+        device, key = self.devices.add("Pixel")
+        reader, writer, nonce = await self.open()
+        await self.send(writer, {"t": "auth", "id": device["id"], "proof": "00" * 32})
+        reply = await self.read(reader)
+        self.assertEqual(reply["t"], "error")
+        self.assertEqual(reply["code"], "auth_failed")
+        self.assertEqual(len(self.server.status()["sessions"]), 0)
+        writer.close()
+
+    async def _auth(self):
+        device, key = self.devices.add("Pixel 8")
+        reader, writer, nonce = await self.open()
+        proof = hmac.new(base64.b64decode(key), nonce, hashlib.sha256).hexdigest()
+        await self.send(writer, {"t": "auth", "id": device["id"], "proof": proof})
+        reply = await self.read(reader)
+        self.assertEqual(reply["t"], "ok")
+        return reader, writer
+
+    async def test_text_backspace_and_keys(self):
+        reader, writer = await self._auth()
+        await self.send(writer, {"t": "text", "s": "سلام "})
+        self.assertTrue(await self.wait_for(lambda: self.injector.executed), "text was not injected")
+        self.assertEqual(self.injector.executed[-1], ("text", "سلام "))
+
+        await self.send(writer, {"t": "back", "n": 3})
+        self.assertTrue(await self.wait_for(lambda: ("back", 3) in self.injector.executed))
+
+        await self.send(writer, {"t": "key", "k": "enter"})
+        self.assertTrue(await self.wait_for(lambda: ("key", keymap.KEY_ENTER, ()) in self.injector.executed))
+
+        await self.send(writer, {"t": "key", "k": "a", "m": ["ctrl"]})
+        self.assertTrue(
+            await self.wait_for(
+                lambda: ("key", keymap.KEY_A, (keymap.KEY_LEFTCTRL,)) in self.injector.executed
+            )
+        )
+
+        await self.send(writer, {"t": "ping"})
+        self.assertEqual((await self.read(reader))["t"], "pong")
+        writer.close()
+
+    async def test_rapid_typing_is_coalesced(self):
+        reader, writer = await self._auth()
+        for ch in "hello world":
+            await self.send(writer, {"t": "text", "s": ch})
+        await self.send(writer, {"t": "ping"})
+        self.assertEqual((await self.read(reader))["t"], "pong")
+        self.assertTrue(await self.wait_for(lambda: self.injector.texts() == "hello world"))
+        # coalescing should turn 11 keystrokes into far fewer clipboard pastes
+        text_ops = [op for op in self.injector.executed if op[0] == "text"]
+        self.assertLessEqual(len(text_ops), 3)
+        writer.close()
+
+    async def test_setting_updates_input_mode(self):
+        reader, writer = await self._auth()
+        await self.send(writer, {"t": "setting", "key": "input_mode", "value": "ctrl+shift+v"})
+        self.assertTrue(await self.wait_for(lambda: self.injector.input_mode == "ctrl+shift+v"))
+        self.assertEqual(self.cfg.input_mode, "ctrl+shift+v")
+        writer.close()
+
+    async def test_malformed_messages_do_not_kill_session(self):
+        reader, writer = await self._auth()
+        writer.write(b"this is not json\n")
+        await writer.drain()
+        reply = await self.read(reader)
+        self.assertEqual(reply["t"], "error")
+        await self.send(writer, {"t": "key", "k": "evil-key"})
+        reply = await self.read(reader)
+        self.assertEqual(reply["t"], "error")
+        await self.send(writer, {"t": "text", "s": "still alive"})
+        self.assertTrue(await self.wait_for(lambda: self.injector.texts() == "still alive"))
+        writer.close()
+
+    async def test_control_socket_pairing_and_status(self):
+        reply = await asyncio.to_thread(control_request, {"cmd": "pairing"})
+        self.assertTrue(reply["ok"])
+        self.assertEqual(reply["code"], self.pairing.current())
+        self.assertTrue(reply["payload"].startswith("wkb://pair?"))
+        status = await asyncio.to_thread(control_request, {"cmd": "status"})
+        self.assertTrue(status["ok"])
+        self.assertTrue(status["running"])
+        self.assertEqual(status["port"], self.port)
+
+    async def test_control_socket_revoke_closes_session(self):
+        reader, writer = await self._auth()
+        await self.send(writer, {"t": "ping"})
+        await self.read(reader)
+        status = await asyncio.to_thread(control_request, {"cmd": "status"})
+        self.assertEqual(len(status["sessions"]), 1)
+        device_id = status["sessions"][0]["device_id"]
+        revoke = await asyncio.to_thread(control_request, {"cmd": "revoke", "id": device_id})
+        self.assertTrue(revoke["ok"])
+        self.assertTrue(revoke["removed"])
+        self.assertEqual(revoke["closed_sessions"], 1)
+        self.assertEqual(len(self.devices), 0)
+        line = await asyncio.wait_for(reader.readline(), timeout=2)
+        self.assertEqual(line, b"")
+        writer.close()
+
+    async def test_control_socket_revoke_all(self):
+        _reader, writer = await self._auth()
+        reply = await asyncio.to_thread(control_request, {"cmd": "revoke_all"})
+        self.assertTrue(reply["ok"])
+        self.assertEqual(reply["removed"], 1)
+        self.assertEqual(reply["closed_sessions"], 1)
+        self.assertEqual(len(self.devices), 0)
+        writer.close()
+
+    async def test_control_setting(self):
+        reply = await asyncio.to_thread(control_request, {"cmd": "setting", "key": "input_mode", "value": "keystrokes"})
+        self.assertTrue(reply["ok"])
+        self.assertEqual(self.injector.input_mode, "keystrokes")
+        bad = await asyncio.to_thread(control_request, {"cmd": "setting", "key": "input_mode", "value": "bogus"})
+        self.assertFalse(bad["ok"])
+
+    async def test_unauthenticated_connection_gets_no_input(self):
+        reader, writer, _ = await self.open()
+        await self.send(writer, {"t": "text", "s": "should not be injected"})
+        reply = await self.read(reader)
+        self.assertEqual(reply["t"], "error")
+        line = await asyncio.wait_for(reader.readline(), timeout=3)
+        self.assertEqual(line, b"")  # connection closed, nothing was injected
+        self.assertEqual(self.injector.executed, [])
+        writer.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
