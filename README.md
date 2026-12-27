@@ -28,7 +28,7 @@
 | ⌨️ **تزریق ورودی** | کیبورد مجازی `uinput` (بدون نیاز به root) + کلیپ‌بورد Wayland (`wl-copy`) برای متن Unicode — سازگار با KDE Plasma Wayland |
 | 🔐 **امنیت** | TLS 1.2/1.3 با Certificate Pinning (اثر انگشت SHA-256 داخل QR)، کد یک‌بارمصرف ۶ رقمی، کلید بلندمدت هر دستگاه، HMAC challenge-response، لغو دسترسی دستگاه |
 | 🌐 **شبکه** | فقط LAN، بدون اینترنت، UDP Broadcast برای کشف خودکار، بدون باز کردن پورت روی اینترنت |
-| 🧪 **تست** | ۴۴ تست واحد سرویس + ۱۸ تست JVM اندروید + تست‌های واقعی End-to-End روی Fedora 44 KDE Wayland (ترمینال Konsole، Chrome، VS Code، KWrite، متن طولانی، قطع/وصل اتصال) |
+| 🧪 **تست** | ۴۴ تست واحد سرویس + ۱۵ تست JVM اندروید + تست‌های واقعی End-to-End روی Fedora 44 KDE Wayland (ترمینال Konsole، Chrome، VS Code، KWrite، متن طولانی، قطع/وصل اتصال) |
 
 ## نصب سریع
 
