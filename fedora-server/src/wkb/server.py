@@ -22,11 +22,13 @@ from .config import INPUT_MODES, Config, save_config
 from .devices import DeviceStore
 from .injector import Injector, _to_png
 from .pairing import PairingCode
+from . import asr
 from .paths import control_socket, download_dir, uploads_dir
 
 EventCallback = Callable[[str, dict], None]
 
 MAX_FILE_BYTES = 8 * 1024 * 1024
+MAX_VOICE_BYTES = 10 * 1024 * 1024
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -61,6 +63,7 @@ class BridgeServer:
         self._pending = 0
         self._pair_failures: list[float] = []
         self._op_queue: queue.Queue = queue.Queue()
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._worker: threading.Thread | None = None
         self._worker_stop = threading.Event()
         self._stop_event: asyncio.Event | None = None
@@ -95,6 +98,7 @@ class BridgeServer:
         self._control = await asyncio.start_unix_server(self._handle_control, path=str(sock_path))
         os.chmod(sock_path, 0o600)
 
+        self._loop = asyncio.get_running_loop()
         self._worker_stop.clear()
         self._worker = threading.Thread(target=self._injector_loop, name="wkb-injector", daemon=True)
         self._worker.start()
@@ -195,7 +199,11 @@ class BridgeServer:
                     batch.append(self._op_queue.get(timeout=remaining))
                 except queue.Empty:
                     break
-            for op in protocol.reduce_ops(batch):
+            voices = [op for op in batch if op[0] == "voice"]
+            rest = [op for op in batch if op[0] != "voice"]
+            for op in voices:
+                self._run_voice(op)
+            for op in protocol.reduce_ops(rest):
                 try:
                     self.injector.execute(op)
                     if op[0] == "setting":
@@ -205,6 +213,47 @@ class BridgeServer:
                         self._emit("setting", {"input_mode": op[2]})
                 except Exception as exc:  # keep serving even if one injection fails
                     self._emit("error", {"message": str(exc)})
+
+    def _run_voice(self, op: tuple) -> None:
+        _kind, pcm, writer = op
+        text, error = "", None
+        try:
+            text = asr.transcribe(pcm)
+        except Exception as exc:
+            error = str(exc)
+            self._emit("error", {"message": f"voice: {error}"})
+        if text:
+            with contextlib.suppress(Exception):
+                self.injector.send_text(text)
+        self._emit("voice", {"text": text, "seconds": round(len(pcm) / 32000, 1), "error": error})
+        if writer is not None and self._loop is not None:
+            message = {"t": "heard", "text": text}
+            if error:
+                message["error"] = error[:200]
+            with contextlib.suppress(RuntimeError):
+                asyncio.run_coroutine_threadsafe(self._send(writer, message), self._loop)
+
+    def _voice_frame(self, kind: str, msg: dict, buf: bytearray, writer) -> tuple | None:
+        if kind == "voice":
+            state = msg.get("state")
+            if state == "start":
+                buf.clear()
+            elif state == "stop" and buf:
+                pcm = bytes(buf)
+                buf.clear()
+                return ("voice", pcm, writer)
+            return None
+        data = msg.get("d")
+        if not isinstance(data, str) or len(data) > protocol.MAX_LARGE_FRAME_BYTES:
+            return None
+        try:
+            raw = base64.b64decode(data, validate=True)
+        except ValueError:
+            return None
+        if len(buf) + len(raw) > MAX_VOICE_BYTES:
+            return None
+        buf.extend(raw)
+        return None
 
     # -- network loops -------------------------------------------------------
     def discovery_payload(self) -> bytes:
@@ -396,6 +445,7 @@ class BridgeServer:
     ) -> str:
         idle = max(15, int(self.config.idle_timeout_seconds))
         upload: dict = {}
+        voice = bytearray()
         while True:
             try:
                 line = await asyncio.wait_for(reader.readline(), timeout=idle)
@@ -405,7 +455,7 @@ class BridgeServer:
                 return f"connection-error: {type(exc).__name__}"
             if not line:
                 return "client-closed"
-            large = b'"t":"screen"' in line[:32] or b'"t":"fdata"' in line[:32]
+            large = b'"t":"screen"' in line[:32] or b'"t":"fdata"' in line[:32] or b'"t":"vpcm"' in line[:32]
             limit = protocol.MAX_LARGE_FRAME_BYTES if large else protocol.MAX_FRAME_BYTES
             if len(line) > limit:
                 return "frame-too-large"
@@ -415,6 +465,12 @@ class BridgeServer:
                 if kind in ("screen", "info", "res", "fdata", "rend"):
                     frames[str(kind)] = frames.get(str(kind), 0) + 1
                     self._handle_aux_frame(str(kind), msg)
+                    continue
+                if kind in ("voice", "vpcm"):
+                    frames[str(kind)] = frames.get(str(kind), 0) + 1
+                    op = self._voice_frame(str(kind), msg, voice, writer)
+                    if op is not None:
+                        self._op_queue.put(op)
                     continue
                 if kind in ("file", "fchunk", "fend"):
                     frames[str(kind)] = frames.get(str(kind), 0) + 1

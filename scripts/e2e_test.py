@@ -54,6 +54,39 @@ def set_mode(client: BridgeClient, mode: str) -> None:
     time.sleep(0.25)
 
 
+# --------------------------------------------------------------------------- voice
+
+
+def test_voice(client: BridgeClient, workdir: Path, pcm_path: Path) -> None:
+    out = workdir / "voice_out.txt"
+    out.unlink(missing_ok=True)
+    proc = subprocess.Popen(
+        [
+            "konsole", "--nofork", "-p", "tabtitle=WKB Voice Test",
+            "-e", "bash", "--norc", "--noprofile", "-c", f"cat > {out}",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        time.sleep(4.0)  # let the window map and take keyboard focus
+        set_mode(client, "ctrl+shift+v")
+        reply = client.send_voice(pcm_path.read_bytes())
+        text = reply.get("text", "")
+        record("voice: laptop answered with a transcript", bool(text), json.dumps(reply, ensure_ascii=False))
+        time.sleep(1.5)
+        client.send_key("d", ["ctrl"])  # EOF flushes cat's block buffer
+        ok = wait_for(lambda: out.exists() and out.read_text(encoding="utf-8").strip() != "", timeout=6.0)
+        got = out.read_text(encoding="utf-8").strip() if out.exists() else "<missing>"
+        record("voice: transcript was typed into the focused window", bool(ok and got == text), f"got={got!r}")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
 # --------------------------------------------------------------------------- konsole
 
 
@@ -496,6 +529,7 @@ def main() -> int:
     parser.add_argument("--state", required=True)
     parser.add_argument("--workdir", default=None)
     parser.add_argument("--only", default="")
+    parser.add_argument("--voice-pcm", default="", help="16 kHz mono s16le PCM used by the voice test")
     args = parser.parse_args()
     workdir = Path(args.workdir or tempfile.mkdtemp(prefix="wkb-e2e-"))
     workdir.mkdir(parents=True, exist_ok=True)
@@ -504,6 +538,9 @@ def main() -> int:
     def want(name: str) -> bool:
         return not only or name in only
 
+    if want("voice") and args.voice_pcm:
+        test_voice(connect_paired(args.state), workdir, Path(args.voice_pcm))
+        time.sleep(0.5)
     if want("konsole"):
         test_konsole(connect_paired(args.state), workdir)
         time.sleep(0.5)

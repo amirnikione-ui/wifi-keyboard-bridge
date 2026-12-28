@@ -175,6 +175,25 @@ class BridgeClient:
             self._write({"t": "fchunk", "d": base64.b64encode(chunk).decode("ascii")})
         self._write({"t": "fend"})
 
+    def send_voice(self, pcm: bytes, chunk_size: int = 3200, timeout: float = 120.0) -> dict:
+        """Streams 16 kHz mono s16le PCM and returns the laptop's `heard` reply."""
+        self._write({"t": "voice", "state": "start"})
+        for offset in range(0, len(pcm), chunk_size):
+            chunk = pcm[offset : offset + chunk_size]
+            self._write({"t": "vpcm", "d": base64.b64encode(chunk).decode("ascii")})
+        self._write({"t": "voice", "state": "stop"})
+        assert self.sock is not None
+        self.sock.settimeout(timeout)
+        try:
+            while True:
+                reply = self._readline()
+                if reply.get("t") == "heard":
+                    return reply
+                if reply.get("t") == "error":
+                    raise RuntimeError(f"server error: {reply}")
+        finally:
+            self.sock.settimeout(self.timeout)
+
     def ping(self) -> float:
         start = time.monotonic()
         self._write({"t": "ping"})

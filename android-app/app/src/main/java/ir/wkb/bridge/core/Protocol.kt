@@ -24,6 +24,7 @@ sealed interface ServerMessage {
         val y2: Float = 0f,
         val ms: Int = 300,
     ) : ServerMessage
+    data class Heard(val text: String, val error: String) : ServerMessage
     data class Unknown(val type: String) : ServerMessage
 }
 
@@ -105,6 +106,12 @@ object Protocol {
     fun touchReply(id: String, ok: Boolean, reason: String = ""): String =
         JSONObject().put("t", "res").put("id", id).put("ok", ok).put("reason", reason).toString()
 
+    fun voiceStart(): String = JSONObject().put("t", "voice").put("state", "start").toString()
+
+    fun voiceChunk(base64: String): String = JSONObject().put("t", "vpcm").put("d", base64).toString()
+
+    fun voiceStop(): String = JSONObject().put("t", "voice").put("state", "stop").toString()
+
     fun pair(code: String, deviceName: String): String =
         JSONObject().put("t", "pair").put("code", code).put("name", deviceName).toString()
 
@@ -128,6 +135,7 @@ object Protocol {
             )
             "ok" -> ServerMessage.Ok(o.optString("name"))
             "pong" -> ServerMessage.Pong
+            "heard" -> ServerMessage.Heard(o.optString("text"), o.optString("error"))
             "error" -> ServerMessage.Error(o.optString("code"), o.optString("msg"))
             "req" -> ServerMessage.Request(
                 id = o.optString("id"),

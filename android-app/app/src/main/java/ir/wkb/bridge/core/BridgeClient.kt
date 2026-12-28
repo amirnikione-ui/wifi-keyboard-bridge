@@ -82,6 +82,14 @@ class BridgeClient(private val context: Context) {
     private val _log = MutableStateFlow<List<String>>(emptyList())
     val connectionLog: StateFlow<List<String>> = _log.asStateFlow()
 
+    private val _heard = MutableStateFlow<ServerMessage.Heard?>(null)
+
+    /** Last transcript (or failure) the laptop produced for the recorded voice. */
+    val heard: StateFlow<ServerMessage.Heard?> = _heard.asStateFlow()
+
+    /** Streams the microphone to the laptop while the mic button is held. */
+    val voice: VoiceInput by lazy { VoiceInput(context.applicationContext, this) }
+
     @Volatile
     private var session: Session? = null
 
@@ -402,6 +410,7 @@ class BridgeClient(private val context: Context) {
                 val latency = if (pingSentAt > 0) (now - pingSentAt).toInt().coerceIn(0, 9999) else 0
                 _stats.update { it.copy(latencyMs = latency) }
             }
+            is ServerMessage.Heard -> _heard.value = message
             is ServerMessage.Error -> log("server error: ${message.code} ${message.message}")
             is ServerMessage.Request -> scope.launch { handlePhoneRequest(message) }
             else -> Unit
@@ -447,6 +456,20 @@ class BridgeClient(private val context: Context) {
     private fun replyTouch(id: String, ok: Boolean) {
         writeRaw(Protocol.touchReply(id, ok, if (ok) "" else "accessibility service is off"))
     }
+
+    fun clearHeard() {
+        _heard.value = null
+    }
+
+    fun sendVoiceStart(): Boolean = writeRaw(Protocol.voiceStart())
+
+    /** Queues one PCM chunk; dropped instead of buffering when the link is down. */
+    fun sendVoiceChunk(base64: String): Boolean {
+        if (session == null) return false
+        return outbox.trySend(Protocol.voiceChunk(base64)).isSuccess
+    }
+
+    fun sendVoiceStop(): Boolean = writeRaw(Protocol.voiceStop())
 
     /** Sends the phone's hardware info (shown in the laptop panel). */
     fun sendInfo(): Boolean {

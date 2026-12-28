@@ -358,6 +358,22 @@ def cmd_version(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_models(args: argparse.Namespace) -> int:
+    """Downloads the tinyasr speech models (voice-to-text) ahead of time."""
+    from . import asr
+
+    lang = getattr(args, "lang", None) or asr.DEFAULT_LANG
+    try:
+        model, vad = asr.ensure_models(lang)
+    except Exception as exc:
+        print(f"model download failed: {exc}", file=sys.stderr)
+        return 1
+    print(f"speech model ({lang}): {model} ({model.stat().st_size // (1024 * 1024)} MB)")
+    print(f"voice detector: {vad}")
+    print(f"tinyasr_cli: {asr.cli_path() or 'not installed'}")
+    return 0
+
+
 # --------------------------------------------------------------------------- start (desktop icon)
 
 
@@ -500,6 +516,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_version = sub.add_parser("version", help="print version")
     p_version.set_defaults(func=cmd_version)
+
+    p_models = sub.add_parser("models", help="download the voice-to-text speech models")
+    p_models.add_argument("--lang", default=None, help="language code (default: fa)")
+    p_models.set_defaults(func=cmd_models)
 
     p_panel = sub.add_parser("panel", help="open the phone panel (live screen, info, files)")
     p_panel.set_defaults(func=cmd_panel)

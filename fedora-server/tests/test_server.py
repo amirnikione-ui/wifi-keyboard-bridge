@@ -31,6 +31,9 @@ class FakeInjector:
         if op[0] == "setting":
             self.set_input_mode(op[2])
 
+    def send_text(self, text: str) -> None:
+        self.executed.append(("text", text))
+
     def set_input_mode(self, mode: str) -> None:
         if mode not in ("auto", "ctrl+v", "ctrl+shift+v", "keystrokes"):
             raise ValueError(f"unsupported input mode: {mode}")
@@ -337,6 +340,65 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(Path(reply["path"]).name, "a.jpg")
         self.assertEqual(Path(reply["path"]).read_bytes(), b"JPEGDATA")
         writer.close()
+
+    async def test_voice_frames_are_transcribed_and_typed(self):
+        from unittest import mock
+
+        pcm = b"\x00\x01" * 1600
+        with mock.patch("wkb.asr.transcribe", return_value="سلام دنیا") as transcribe:
+            reader, writer = await self._auth()
+            await self.send(writer, {"t": "voice", "state": "start"})
+            await self.send(writer, {"t": "vpcm", "d": base64.b64encode(pcm[:1000]).decode()})
+            await self.send(writer, {"t": "vpcm", "d": base64.b64encode(pcm[1000:]).decode()})
+            await self.send(writer, {"t": "voice", "state": "stop"})
+            reply = await self.read(reader)
+            self.assertEqual(reply["t"], "heard")
+            self.assertEqual(reply["text"], "سلام دنیا")
+            transcribe.assert_called_once_with(pcm)
+        self.assertTrue(await self.wait_for(lambda: "سلام دنیا" in self.injector.texts()))
+        writer.close()
+
+    async def test_voice_failure_reports_back(self):
+        from unittest import mock
+
+        with mock.patch("wkb.asr.transcribe", side_effect=RuntimeError("model missing")):
+            reader, writer = await self._auth()
+            await self.send(writer, {"t": "voice", "state": "start"})
+            await self.send(writer, {"t": "vpcm", "d": base64.b64encode(b"\x00\x01" * 100).decode()})
+            await self.send(writer, {"t": "voice", "state": "stop"})
+            reply = await self.read(reader)
+            self.assertEqual(reply["t"], "heard")
+            self.assertEqual(reply["text"], "")
+            self.assertIn("model missing", reply["error"])
+        self.assertEqual(self.injector.texts(), "")
+        writer.close()
+
+    async def test_voice_asr_module_parses_cli_output(self):
+        import sys
+        from unittest import mock
+
+        from wkb import asr
+
+        out = '[{"text": "سلام", "start": 0.0, "end": 0.4}]\n[{"text": "دنیا", "start": 0.4, "end": 0.9}]\n'.encode()
+        done = mock.Mock(returncode=0, stdout=out, stderr=b"")
+        with (
+            mock.patch.object(asr, "cli_path", return_value=Path("/usr/bin/true")),
+            mock.patch.object(asr, "ensure_models", return_value=(Path("/m.tzf"), Path("/v.onnx"))),
+            mock.patch.object(asr.subprocess, "run", return_value=done) as run,
+        ):
+            self.assertEqual(asr.transcribe(b"\x00\x00" * 100), "سلام دنیا")
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[3], "fa")
+        self.assertTrue(argv[4].endswith(".pcm"))
+
+        done = mock.Mock(returncode=2, stdout=b"", stderr=b"model load failed: bad file")
+        with (
+            mock.patch.object(asr, "cli_path", return_value=Path("/usr/bin/true")),
+            mock.patch.object(asr, "ensure_models", return_value=(Path("/m.tzf"), Path("/v.onnx"))),
+            mock.patch.object(asr.subprocess, "run", return_value=done),
+        ):
+            with self.assertRaises(asr.AsrError):
+                asr.transcribe(b"\x00\x00" * 100)
 
     async def test_phone_touch_requests(self):
         reader, writer = await self._auth()

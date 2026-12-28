@@ -70,6 +70,10 @@ jobs:
       - name: Unit tests
         working-directory: fedora-server
         run: PYTHONPATH=src python3 -m unittest discover -s tests
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Build tinyasr_cli (voice-to-text)
+        run: bash scripts/build-tinyasr-cli.sh dist/tinyasr_cli
       - name: Build tarball
         run: bash scripts/build-release.sh
       - uses: actions/upload-artifact@v4

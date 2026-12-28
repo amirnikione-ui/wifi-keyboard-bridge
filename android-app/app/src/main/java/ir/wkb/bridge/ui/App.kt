@@ -45,6 +45,8 @@ fun WkbApp(app: WkbApplication) {
     val stats by app.client.stats.collectAsState()
     val servers by app.discovery.servers.collectAsState()
     val logLines by app.client.connectionLog.collectAsState()
+    val heard by app.client.heard.collectAsState()
+    val voiceActive by app.client.voice.active.collectAsState()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
@@ -148,6 +150,10 @@ fun WkbApp(app: WkbApplication) {
                             onSendButton = { button, down -> app.client.sendButton(button, down) },
                             onSendFile = { name, mime, data -> app.client.sendFile(name, mime, data) },
                             mouseSpeed = mouseSpeed,
+                            voiceActive = voiceActive,
+                            onVoiceToggle = { app.client.voice.toggle() },
+                            heard = heard,
+                            onHeardConsumed = { app.client.clearHeard() },
                         )
 
                         else -> ConnectScreen(

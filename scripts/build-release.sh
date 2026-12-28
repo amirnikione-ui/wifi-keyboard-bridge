@@ -24,6 +24,15 @@ chmod 0755 "$DIST/$PKG/wkb"
 cp "$DIST/$PKG/wkb" "$DIST/wkb"
 
 cp "$SERVER/packaging/"* "$DIST/$PKG/packaging/"
+TINYASR_CLI="${WKB_TINYASR_CLI:-$DIST/tinyasr_cli}"
+if [ -f "$TINYASR_CLI" ]; then
+  cp "$TINYASR_CLI" "$DIST/$PKG/tinyasr_cli"
+  chmod 0755 "$DIST/$PKG/tinyasr_cli"
+  echo "==> bundled tinyasr_cli (voice-to-text)"
+else
+  echo "==> tinyasr_cli not found; voice-to-text will need scripts/build-tinyasr-cli.sh on the server"
+fi
+
 cp "$ROOT/scripts/install.sh" "$ROOT/scripts/uninstall.sh" "$DIST/$PKG/"
 chmod 0755 "$DIST/$PKG/install.sh" "$DIST/$PKG/uninstall.sh"
 cp "$ROOT/docs/INSTALL-fa.md" "$DIST/$PKG/README-fa.md" 2>/dev/null || true

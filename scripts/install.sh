@@ -90,6 +90,19 @@ ok "$("$BIN_DIR/wkb" version)"
 # Keep a copy for reference/uninstall bookkeeping.
 cp -f "$BIN_DIR/wkb" "$INSTALL_DIR/wkb"
 
+# --- voice-to-text helper ----------------------------------------------------
+if [ -f "$SCRIPT_DIR/tinyasr_cli" ]; then
+  install -m 0755 "$SCRIPT_DIR/tinyasr_cli" "$INSTALL_DIR/tinyasr_cli"
+  ok "voice-to-text engine installed (tinyasr)"
+  if "$BIN_DIR/wkb" models >/dev/null 2>&1; then
+    ok "Persian speech model ready"
+  else
+    warn "speech model download failed; run \"wkb models\" later (needs internet once)"
+  fi
+else
+  warn "tinyasr_cli not found next to install.sh; voice-to-text needs scripts/build-tinyasr-cli.sh"
+fi
+
 # --- uinput access -----------------------------------------------------------
 NEED_RELOGIN=0
 if [ -c /dev/uinput ] && [ -w /dev/uinput ]; then

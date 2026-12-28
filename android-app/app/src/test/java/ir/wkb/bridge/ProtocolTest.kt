@@ -9,6 +9,24 @@ import org.junit.Test
 
 class ProtocolTest {
     @Test
+    fun voiceMessagesAndTranscriptReply() {
+        val start = JSONObject(Protocol.voiceStart())
+        assertEquals("voice", start.getString("t"))
+        assertEquals("start", start.getString("state"))
+        val stop = JSONObject(Protocol.voiceStop())
+        assertEquals("voice", stop.getString("t"))
+        assertEquals("stop", stop.getString("state"))
+        val chunk = JSONObject(Protocol.voiceChunk("AAEC"))
+        assertEquals("vpcm", chunk.getString("t"))
+        assertEquals("AAEC", chunk.getString("d"))
+
+        val heard = Protocol.parseServerMessage("""{"t":"heard","text":"سلام دنیا"}""")
+        assertEquals(ServerMessage.Heard("سلام دنیا", ""), heard)
+        val failed = Protocol.parseServerMessage("""{"t":"heard","text":"","error":"model missing"}""")
+        assertEquals(ServerMessage.Heard("", "model missing"), failed)
+    }
+
+    @Test
     fun textMessageIsUtf8Json() {
         val parsed = JSONObject(Protocol.text("سلام دنیا Hello"))
         assertEquals("text", parsed.getString("t"))

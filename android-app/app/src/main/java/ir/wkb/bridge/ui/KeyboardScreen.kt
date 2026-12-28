@@ -1,7 +1,9 @@
 package ir.wkb.bridge.ui
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -33,6 +35,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
@@ -78,6 +82,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.core.content.ContextCompat
+import ir.wkb.bridge.core.ServerMessage
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -108,6 +114,10 @@ fun KeyboardScreen(
     onSendButton: (String, Boolean) -> Unit = { _, _ -> },
     onSendFile: (String, String, ByteArray) -> Unit = { _, _, _ -> },
     mouseSpeed: Float = 1f,
+    voiceActive: Boolean = false,
+    onVoiceToggle: () -> Unit = {},
+    heard: ServerMessage.Heard? = null,
+    onHeardConsumed: () -> Unit = {},
 ) {
     val strings = LocalStrings.current
     val haptics = LocalHapticFeedback.current
@@ -135,6 +145,17 @@ fun KeyboardScreen(
     var editBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var editName by remember { mutableStateOf("image.png") }
     val screenSharing by ScreenShareService.running.collectAsState()
+    var transcribing by remember { mutableStateOf(false) }
+    var micAllowed by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val micConsent = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        micAllowed = granted
+        if (granted) onVoiceToggle()
+    }
     val projectionManager = remember {
         context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
     }
@@ -184,6 +205,31 @@ fun KeyboardScreen(
             },
         )
         return
+    }
+
+    // The laptop already typed the transcript; mirror it here without re-sending.
+    LaunchedEffect(heard) {
+        val message = heard ?: return@LaunchedEffect
+        transcribing = false
+        if (message.text.isNotEmpty()) {
+            val next = field.text + message.text
+            field = TextFieldValue(next, TextRange(next.length))
+        } else if (message.error.isNotEmpty()) {
+            attachError = strings.voiceFailed
+        }
+        onHeardConsumed()
+    }
+
+    fun toggleVoice() {
+        if (voiceActive) {
+            transcribing = true
+            onVoiceToggle()
+        } else if (micAllowed) {
+            attachError = ""
+            onVoiceToggle()
+        } else {
+            micConsent.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
 
     fun mods(): List<String> = buildList {
@@ -413,6 +459,13 @@ fun KeyboardScreen(
                                 maxLines = 5,
                             )
                         }
+                        IconButton(onClick = ::toggleVoice) {
+                            Icon(
+                                if (voiceActive) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                contentDescription = if (voiceActive) strings.voiceStop else strings.voiceStart,
+                                tint = if (voiceActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            )
+                        }
                         IconButton(onClick = { filePicker.launch(arrayOf("*/*")) }) {
                             Icon(
                                 Icons.Rounded.AttachFile,
@@ -422,12 +475,34 @@ fun KeyboardScreen(
                         }
                     }
                 }
-                Text(
-                    strings.liveDescription,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp),
-                )
+                if (voiceActive || transcribing) {
+                    Row(
+                        modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .background(
+                                    if (voiceActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                    CircleShape,
+                                ),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (voiceActive) strings.voiceListening else strings.voiceThinking,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                } else {
+                    Text(
+                        strings.liveDescription,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp),
+                    )
+                }
                 if (attachError.isNotEmpty()) {
                     Text(
                         attachError,

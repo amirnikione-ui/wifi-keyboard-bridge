@@ -86,6 +86,11 @@ data class WkbStrings(
     val toolCircle: String,
     val editorSend: String,
     val screenShare: String,
+    val voiceStart: String,
+    val voiceStop: String,
+    val voiceListening: String,
+    val voiceThinking: String,
+    val voiceFailed: String,
     val screenSharing: String,
 )
 
@@ -173,6 +178,11 @@ val FaStrings = WkbStrings(
     toolCircle = "دایره",
     editorSend = "ارسال به لپ‌تاپ",
     screenShare = "اشتراک صفحه",
+    voiceStart = "گفتار به متن",
+    voiceStop = "توقف ضبط",
+    voiceListening = "در حال شنیدن… بگویید تا تایپ شود",
+    voiceThinking = "در حال تبدیل گفتار…",
+    voiceFailed = "تبدیل گفتار ناموفق بود",
     screenSharing = "اشتراک صفحه فعال",
 )
 
@@ -260,6 +270,11 @@ val EnStrings = WkbStrings(
     toolCircle = "Circle",
     editorSend = "Send to laptop",
     screenShare = "Share screen",
+    voiceStart = "Voice to text",
+    voiceStop = "Stop recording",
+    voiceListening = "Listening… speak and it gets typed",
+    voiceThinking = "Transcribing…",
+    voiceFailed = "Speech recognition failed",
     screenSharing = "Sharing screen",
 )
 

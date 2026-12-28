@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.3.0 — voice-to-text (tinyasr), cleaner live tab
+
+### Added
+- **Voice-to-text in the typing area:** the mic button next to the live text
+  field records 16 kHz mono audio and streams it to the laptop, which runs the
+  Persian [tinyasr](https://github.com/dkaraush/tinyasr) model and types the
+  transcript straight into the focused window. The transcript is also mirrored
+  back into the phone's field, and a listening/transcribing indicator shows
+  while it works.
+- New protocol frames `voice` (`start`/`stop`) and `vpcm` (base64 PCM chunks);
+  the laptop answers with `heard` (text or a short error).
+- `wkb models` downloads the speech model (`fa.tzf.gz`) and the voice-activity
+  detector once; the installer runs it when the `tinyasr_cli` helper is present.
+- `scripts/build-tinyasr-cli.sh` builds that helper from the tinyasr crate, and
+  the release workflow bundles it into the server tarball.
+
+### Changed
+- Live tab: the mic button lives beside the attach button, and the status line
+  swaps to a listening/transcribing indicator, otherwise keeps the hint.
+- Android: `RECORD_AUDIO` permission is requested the first time the mic button
+  is tapped.
+
 ## v1.2.1 — touch control of the phone from the laptop panel
 
 ### Added
