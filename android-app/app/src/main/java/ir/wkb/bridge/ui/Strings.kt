@@ -85,6 +85,8 @@ data class WkbStrings(
     val toolRect: String,
     val toolCircle: String,
     val editorSend: String,
+    val screenShare: String,
+    val screenSharing: String,
 )
 
 val FaStrings = WkbStrings(
@@ -170,6 +172,8 @@ val FaStrings = WkbStrings(
     toolRect = "کادر",
     toolCircle = "دایره",
     editorSend = "ارسال به لپ‌تاپ",
+    screenShare = "اشتراک صفحه",
+    screenSharing = "اشتراک صفحه فعال",
 )
 
 val EnStrings = WkbStrings(
@@ -255,6 +259,8 @@ val EnStrings = WkbStrings(
     toolRect = "Box",
     toolCircle = "Circle",
     editorSend = "Send to laptop",
+    screenShare = "Share screen",
+    screenSharing = "Sharing screen",
 )
 
 val LocalStrings = staticCompositionLocalOf { FaStrings }

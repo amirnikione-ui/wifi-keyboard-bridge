@@ -1,6 +1,8 @@
 package ir.wkb.bridge.ui
 
+import android.app.Activity
 import android.content.Context
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -49,6 +51,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ir.wkb.bridge.ScreenShareService
 import ir.wkb.bridge.core.BridgeClient
 import ir.wkb.bridge.core.ConnectionState
 import ir.wkb.bridge.core.LinkStats
@@ -130,6 +134,16 @@ fun KeyboardScreen(
     var attachError by remember { mutableStateOf("") }
     var editBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var editName by remember { mutableStateOf("image.png") }
+    val screenSharing by ScreenShareService.running.collectAsState()
+    val projectionManager = remember {
+        context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+    }
+    val screenConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            ScreenShareService.start(context, result.resultCode, data)
+        }
+    }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val mime = context.contentResolver.getType(uri) ?: ""
@@ -190,12 +204,9 @@ fun KeyboardScreen(
         field = TextFieldValue(next, TextRange(next.length))
     }
 
-    fun sendInserted(text: String, withMods: List<String> = emptyList()) {
-        val parts = text.split("\n")
-        parts.forEachIndexed { index, part ->
-            if (part.isNotEmpty()) onSendText(part)
-            if (index < parts.lastIndex) onSendKey("enter", withMods)
-        }
+    // Pasted multi-line text goes to the laptop in one paste, not line by line.
+    fun sendInserted(text: String) {
+        if (text.isNotEmpty()) onSendText(text)
     }
 
     /** Mirrors the phone IME text field to the laptop in real time. */
@@ -342,6 +353,19 @@ fun KeyboardScreen(
                     selected = !liveMode,
                     onClick = { liveMode = false },
                     label = { Text(strings.customKeyboard) },
+                )
+                Spacer(Modifier.weight(1f))
+                FilterChip(
+                    selected = screenSharing,
+                    onClick = {
+                        if (screenSharing) {
+                            ScreenShareService.stop(context)
+                        } else {
+                            val intent = projectionManager?.createScreenCaptureIntent()
+                            if (intent != null) screenConsent.launch(intent)
+                        }
+                    },
+                    label = { Text(if (screenSharing) strings.screenSharing else strings.screenShare) },
                 )
             }
         }

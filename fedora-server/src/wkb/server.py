@@ -20,9 +20,9 @@ from typing import Callable
 from . import PROTOCOL_VERSION, addresses, protocol, tls
 from .config import INPUT_MODES, Config, save_config
 from .devices import DeviceStore
-from .injector import Injector
+from .injector import Injector, _to_png
 from .pairing import PairingCode
-from .paths import control_socket, uploads_dir
+from .paths import control_socket, download_dir, uploads_dir
 
 EventCallback = Callable[[str, dict], None]
 
@@ -66,6 +66,13 @@ class BridgeServer:
         self._stop_event: asyncio.Event | None = None
         self._started_at = time.time()
         self._next_session_id = 1
+        # Latest screen frame the phone shared, and the last device info it sent.
+        self._screen: dict = {"ts": 0.0, "w": 0, "h": 0, "jpeg": None, "png": None}
+        self._phone: dict = {}
+        self._phone_device: str = ""
+        self._requests: dict[str, asyncio.Future] = {}
+        self._pending_buffers: dict[str, bytearray] = {}
+        self._req_counter = 0
 
     # -- lifecycle -----------------------------------------------------------
     @property
@@ -160,6 +167,15 @@ class BridgeServer:
             "keyboard_backend": self.injector.backend_name,
             "pairing_expires_in": self.pairing.seconds_left(),
             "uptime": int(time.time() - self._started_at),
+            "phone": self._phone,
+            "phone_device": self._phone_device,
+            "screen": {
+                "ts": self._screen["ts"],
+                "w": self._screen["w"],
+                "h": self._screen["h"],
+                "jpeg": str(self._screen["jpeg"]) if self._screen["jpeg"] else "",
+                "png": str(self._screen["png"]) if self._screen["png"] else "",
+            },
         }
 
     # -- injector worker thread ---------------------------------------------
@@ -389,11 +405,17 @@ class BridgeServer:
                 return f"connection-error: {type(exc).__name__}"
             if not line:
                 return "client-closed"
-            if len(line) > protocol.MAX_FRAME_BYTES:
+            large = b'"t":"screen"' in line[:32] or b'"t":"fdata"' in line[:32]
+            limit = protocol.MAX_LARGE_FRAME_BYTES if large else protocol.MAX_FRAME_BYTES
+            if len(line) > limit:
                 return "frame-too-large"
             try:
-                msg = protocol.decode(line)
+                msg = protocol.decode(line, max_bytes=limit)
                 kind = msg.get("t") if isinstance(msg, dict) else None
+                if kind in ("screen", "info", "res", "fdata", "rend"):
+                    frames[str(kind)] = frames.get(str(kind), 0) + 1
+                    self._handle_aux_frame(str(kind), msg)
+                    continue
                 if kind in ("file", "fchunk", "fend"):
                     frames[str(kind)] = frames.get(str(kind), 0) + 1
                     op = self._file_frame(str(kind), msg, upload)
@@ -412,6 +434,122 @@ class BridgeServer:
                     await self._send(writer, {"t": "pong"})
                 continue
             self._op_queue.put(op)
+
+    # -- screen sharing, phone info, phone requests --------------------------
+
+    def _handle_aux_frame(self, kind: str, msg: dict) -> None:
+        """Handles the frames that are not input events (screen, info, replies)."""
+        if kind == "screen":
+            data = msg.get("d")
+            if not isinstance(data, str) or len(data) > protocol.MAX_LARGE_FRAME_BYTES:
+                return
+            try:
+                jpeg = base64.b64decode(data, validate=True)
+            except ValueError:
+                return
+            if jpeg[:2] != b"\xff\xd8":
+                return
+            screen_dir = uploads_dir()
+            jpeg_path = screen_dir / "screen.jpg"
+            try:
+                jpeg_path.write_bytes(jpeg)
+            except OSError:
+                return
+            png_path = screen_dir / "screen.png"
+            png, _mime = _to_png(jpeg, "image/jpeg")
+            if png[:4] == b"\x89PNG":
+                with contextlib.suppress(OSError):
+                    png_path.write_bytes(png)
+            self._screen.update(
+                {
+                    "ts": time.time(),
+                    "w": int(msg.get("w") or 0),
+                    "h": int(msg.get("h") or 0),
+                    "jpeg": jpeg_path,
+                    "png": png_path if png_path.exists() else jpeg_path,
+                }
+            )
+            return
+        if kind == "info":
+            self._phone = {
+                "model": str(msg.get("model") or ""),
+                "android": str(msg.get("android") or ""),
+                "battery": msg.get("battery"),
+                "charging": bool(msg.get("charging")),
+                "free": msg.get("free"),
+                "total": msg.get("total"),
+                "ts": time.time(),
+            }
+            self._phone_device = str(msg.get("id") or "")
+            return
+        if kind == "res":
+            fut = self._requests.pop(str(msg.get("id") or ""), None)
+            if fut is not None and not fut.done():
+                fut.set_result(msg)
+            return
+        if kind == "fdata":
+            rid = str(msg.get("id") or "")
+            buf = self._pending_buffers.get(rid)
+            data = msg.get("d")
+            if buf is not None and isinstance(data, str):
+                with contextlib.suppress(ValueError):
+                    buf.extend(base64.b64decode(data, validate=True))
+            return
+        if kind == "rend":
+            rid = str(msg.get("id") or "")
+            fut = self._requests.pop(rid, None)
+            if fut is not None and not fut.done():
+                fut.set_result({"ok": True, "size": len(self._pending_buffers.get(rid, b""))})
+
+    async def _broadcast(self, message: dict) -> int:
+        sent = 0
+        for writer in [w for ws in self._writers.values() for w in ws]:
+            try:
+                await self._send(writer, message)
+                sent += 1
+            except Exception:
+                continue
+        return sent
+
+    async def _ask_phone(self, what: str, timeout: float = 10.0, **fields) -> dict:
+        """Sends a request to the connected phone and waits for its reply."""
+        self._req_counter += 1
+        rid = f"r{self._req_counter}"
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._requests[rid] = fut
+        message = {"t": "req", "id": rid, "what": what, **fields}
+        try:
+            if not await self._broadcast(message):
+                raise RuntimeError("no phone connected")
+            return await asyncio.wait_for(fut, timeout)
+        except asyncio.TimeoutError as exc:
+            self._requests.pop(rid, None)
+            raise RuntimeError("the phone did not answer") from exc
+
+    async def _phone_list(self, kind: str) -> list:
+        reply = await self._ask_phone("ls", kind=kind)
+        files = reply.get("files")
+        return files if isinstance(files, list) else []
+
+    async def _phone_download(self, key: str, name: str) -> Path:
+        self._req_counter += 1
+        rid = f"r{self._req_counter}"
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._requests[rid] = fut
+        self._pending_buffers[rid] = bytearray()
+        try:
+            if not await self._broadcast({"t": "req", "id": rid, "what": "get", "key": key}):
+                raise RuntimeError("no phone connected")
+            await asyncio.wait_for(fut, 120)
+        except asyncio.TimeoutError as exc:
+            self._requests.pop(rid, None)
+            raise RuntimeError("the phone did not send the file") from exc
+        finally:
+            data = self._pending_buffers.pop(rid, bytearray())
+        safe = _SAFE_NAME.sub("_", name).strip("._")[:100] or "file"
+        target = download_dir() / safe
+        target.write_bytes(bytes(data))
+        return target
 
     def _file_frame(self, kind: str, msg: dict, upload: dict) -> tuple | None:
         """Assemble a file pushed by the phone (start / chunks / end)."""
@@ -504,13 +642,29 @@ class BridgeServer:
             return {"ok": True, "payload": self.pairing_payload(), "code": self.pairing.current()}
         return {"ok": False, "error": "unknown command"}
 
+    async def _control_phone_command(self, cmd: dict) -> dict:
+        name = cmd.get("cmd")
+        try:
+            if name == "phone_ls":
+                files = await self._phone_list(str(cmd.get("kind") or "images"))
+                return {"ok": True, "files": files}
+            if name == "phone_get":
+                path = await self._phone_download(str(cmd.get("key") or ""), str(cmd.get("name") or "file"))
+                return {"ok": True, "path": str(path), "size": path.stat().st_size}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": False, "error": "unknown command"}
+
     async def _handle_control(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
             line = await asyncio.wait_for(reader.readline(), timeout=5)
             cmd = json.loads(line.decode("utf-8")) if line else {}
             if not isinstance(cmd, dict):
                 cmd = {}
-            resp = self._control_command(cmd)
+            if cmd.get("cmd") in ("phone_ls", "phone_get"):
+                resp = await self._control_phone_command(cmd)
+            else:
+                resp = self._control_command(cmd)
         except Exception as exc:
             resp = {"ok": False, "error": str(exc)}
         with contextlib.suppress(Exception):

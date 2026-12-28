@@ -13,6 +13,7 @@ sealed interface ServerMessage {
     data class Ok(val server: String) : ServerMessage
     data object Pong : ServerMessage
     data class Error(val code: String, val message: String) : ServerMessage
+    data class Request(val id: String, val what: String, val kind: String, val key: String) : ServerMessage
     data class Unknown(val type: String) : ServerMessage
 }
 
@@ -61,6 +62,36 @@ object Protocol {
 
     fun fileEnd(): String = JSONObject().put("t", "fend").toString()
 
+    fun screen(w: Int, h: Int, jpegBase64: String): String =
+        JSONObject().put("t", "screen").put("w", w).put("h", h).put("d", jpegBase64).toString()
+
+    fun info(
+        id: String,
+        model: String,
+        android: String,
+        battery: Int,
+        charging: Boolean,
+        free: Long,
+        total: Long,
+    ): String = JSONObject()
+        .put("t", "info")
+        .put("id", id)
+        .put("model", model)
+        .put("android", android)
+        .put("battery", battery)
+        .put("charging", charging)
+        .put("free", free)
+        .put("total", total)
+        .toString()
+
+    fun listReply(id: String, files: JSONArray): String =
+        JSONObject().put("t", "res").put("id", id).put("files", files).toString()
+
+    fun fileData(id: String, base64: String): String =
+        JSONObject().put("t", "fdata").put("id", id).put("d", base64).toString()
+
+    fun fileDone(id: String): String = JSONObject().put("t", "rend").put("id", id).toString()
+
     fun pair(code: String, deviceName: String): String =
         JSONObject().put("t", "pair").put("code", code).put("name", deviceName).toString()
 
@@ -85,6 +116,12 @@ object Protocol {
             "ok" -> ServerMessage.Ok(o.optString("name"))
             "pong" -> ServerMessage.Pong
             "error" -> ServerMessage.Error(o.optString("code"), o.optString("msg"))
+            "req" -> ServerMessage.Request(
+                id = o.optString("id"),
+                what = o.optString("what"),
+                kind = o.optString("kind"),
+                key = o.optString("key"),
+            )
             else -> ServerMessage.Unknown(o.optString("t"))
         }
     }

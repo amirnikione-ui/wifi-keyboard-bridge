@@ -25,6 +25,8 @@ import java.text.SimpleDateFormat
 import java.util.Base64
 import java.util.Date
 import java.util.Locale
+import org.json.JSONArray
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLSocket
 
 sealed interface ConnectionState {
@@ -59,6 +61,11 @@ class BridgeClient(private val context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("wkb_settings", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val outbox = Channel<String>(Channel.UNLIMITED)
+    private val screenPending = AtomicInteger(0)
+    private var lastInfoAt = 0L
+
+    /** Hardware info and media files the laptop may request (set by the app). */
+    var phone: PhoneBridge? = null
 
     init {
         scope.launch { outboxLoop() }
@@ -379,6 +386,10 @@ class BridgeClient(private val context: Context) {
                 }
                 pingSentAt = now
                 writeRaw(Protocol.ping())
+                if (now - lastInfoAt > 30_000) {
+                    lastInfoAt = now
+                    sendInfo()
+                }
             }
         }
     }
@@ -392,8 +403,56 @@ class BridgeClient(private val context: Context) {
                 _stats.update { it.copy(latencyMs = latency) }
             }
             is ServerMessage.Error -> log("server error: ${message.code} ${message.message}")
+            is ServerMessage.Request -> scope.launch { handlePhoneRequest(message) }
             else -> Unit
         }
+    }
+
+    private fun handlePhoneRequest(request: ServerMessage.Request) {
+        val bridge = phone ?: return
+        when (request.what) {
+            "ls" -> {
+                val files = runCatching { bridge.listFiles(request.kind) }.getOrElse { JSONArray() }
+                writeRaw(Protocol.listReply(request.id, files))
+            }
+            "get" -> {
+                val input = bridge.open(request.key)
+                if (input == null) {
+                    writeRaw(Protocol.fileDone(request.id))
+                    return
+                }
+                input.use { stream ->
+                    val buffer = ByteArray(32 * 1024)
+                    while (true) {
+                        val read = try {
+                            stream.read(buffer)
+                        } catch (_: Exception) {
+                            -1
+                        }
+                        if (read < 0) break
+                        val encoded = Base64.getEncoder().encodeToString(buffer.copyOf(read))
+                        if (!writeRaw(Protocol.fileData(request.id, encoded))) break
+                    }
+                }
+                writeRaw(Protocol.fileDone(request.id))
+            }
+        }
+    }
+
+    /** Sends the phone's hardware info (shown in the laptop panel). */
+    fun sendInfo(): Boolean {
+        val bridge = phone ?: return false
+        val id = target?.id ?: ""
+        return writeRaw(bridge.infoMessage(id))
+    }
+
+    /** Sends one screen frame (JPEG); dropped when the queue is already behind. */
+    fun sendScreen(w: Int, h: Int, jpegBase64: String): Boolean {
+        if (session == null || screenPending.get() > 2) return false
+        screenPending.incrementAndGet()
+        val ok = outbox.trySend(Protocol.screen(w, h, jpegBase64)).isSuccess
+        if (!ok) screenPending.decrementAndGet()
+        return ok
     }
 
     /**
@@ -409,6 +468,7 @@ class BridgeClient(private val context: Context) {
     /** Runs on the IO dispatcher: owns every socket write after the handshake. */
     private suspend fun outboxLoop() {
         for (line in outbox) {
+            if (line.contains("\"t\":\"screen\"")) screenPending.decrementAndGet()
             writeNow(line)
         }
     }

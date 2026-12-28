@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Phone Panel — WiFi Keyboard Bridge
+Name[fa]=پنل گوشی — پل کیبورد وای‌فای
+Comment=Live phone screen, phone info and its files on the laptop
+Comment[fa]=نمایش زندهٔ صفحهٔ گوشی، اطلاعات گوشی و فایل‌هایش روی لپ‌تاپ
+Exec=@WKB@ panel
+Icon=computer
+Terminal=false
+Categories=Network;
+Keywords=phone;screen;files;android;wifi;

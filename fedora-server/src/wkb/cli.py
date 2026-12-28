@@ -252,6 +252,14 @@ def cmd_status(args: argparse.Namespace) -> int:
     print(f"Connected     : {len(sessions)}")
     for s in sessions:
         print(f"   - {s['name']}  from {s['peer']}")
+    phone = resp.get("phone") or {}
+    if phone:
+        battery = phone.get("battery")
+        charge = " (charging)" if phone.get("charging") else ""
+        print(f"Phone         : {phone.get('model')}  Android {phone.get('android')}  battery {battery}%{charge}")
+    screen = resp.get("screen") or {}
+    if screen.get("ts"):
+        print(f"Screen share  : {screen.get('w')}x{screen.get('h')}  last frame {int(time.time() - screen['ts'])} s ago")
     devices = resp.get("devices") or []
     print(f"Paired devices: {len(devices)}")
     for d in devices:
@@ -385,6 +393,15 @@ def _service_unit_installed(unit: str) -> bool:
     return proc.returncode == 0 and unit in proc.stdout
 
 
+def cmd_panel(args: argparse.Namespace) -> int:
+    """Opens the desktop panel: the phone's screen, its info and its files."""
+    if not server_running():
+        cmd_start(argparse.Namespace(notify=False))
+    from .panel import run_panel
+
+    return run_panel()
+
+
 def _wait_for_server(timeout: float = 8.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -483,6 +500,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_version = sub.add_parser("version", help="print version")
     p_version.set_defaults(func=cmd_version)
+
+    p_panel = sub.add_parser("panel", help="open the phone panel (live screen, info, files)")
+    p_panel.set_defaults(func=cmd_panel)
 
     p_start = sub.add_parser("start", help="start the server in the background (desktop icon)")
     p_start.add_argument("--notify", action="store_true", help="show a desktop notification when ready")

@@ -1,5 +1,28 @@
 # Changelog
 
+## v1.2.0 — phone screen sharing, phone panel, file pull, paste fix
+
+### Added
+- **Screen sharing (phone → laptop):** a «اشتراک صفحه» toggle in the live tab
+  asks Android for capture consent and starts a media-projection foreground
+  service that sends scaled JPEG frames (~4/s, 480 px wide) over the same TLS
+  session. The server stores the latest frame and converts it to PNG.
+- **Phone panel (`wkb panel`):** a GTK desktop window — live view of the phone
+  screen, its info (model, Android version, battery, charging, storage, input
+  mode) and a file browser (تصاویر/ویدیوها/دانلودها) that pulls files from the
+  phone into `~/Downloads/wkb/` — a wireless USB-style companion app. Also in
+  the applications menu as «پنل گوشی — پل کیبورد وای‌فای».
+- **Phone info push:** the app reports model, Android version, battery and
+  storage on every connect and every 30 s (`wkb status` shows it too).
+- New protocol messages: `screen` / `info` (phone → laptop), `req` (laptop asks
+  the phone to list or send a file), `res` / `fdata` / `rend` (phone → laptop).
+  Large frames are allowed for screen and file data only (600 KB limit).
+
+### Fixed
+- **Pasted multi-line text was sent line by line:** the live field turned every
+  newline into a separate Enter keystroke. Now the whole pasted block goes over
+  as one text operation, so a multi-line message stays one message in the input.
+
 ## v1.1.5 — photo fixes, image editor, mouse speed, inset fixes
 
 ### Fixed

@@ -124,6 +124,10 @@ if [ -n "$PACKAGING_DIR" ] && [ -f "$PACKAGING_DIR/wifi-keyboard-bridge.desktop"
   mkdir -p "$DESKTOP_DIR"
   sed "s|@WKB@|$BIN_DIR/wkb|g" "$PACKAGING_DIR/wifi-keyboard-bridge.desktop" > "$DESKTOP_DIR/wifi-keyboard-bridge.desktop"
   chmod 644 "$DESKTOP_DIR/wifi-keyboard-bridge.desktop"
+  if [ -f "$PACKAGING_DIR/wifi-keyboard-bridge-panel.desktop" ]; then
+    sed "s|@WKB@|$BIN_DIR/wkb|g" "$PACKAGING_DIR/wifi-keyboard-bridge-panel.desktop" > "$DESKTOP_DIR/wifi-keyboard-bridge-panel.desktop"
+    chmod 644 "$DESKTOP_DIR/wifi-keyboard-bridge-panel.desktop"
+  fi
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DESKTOP_DIR" >/dev/null 2>&1 || true
   ok "Desktop launcher installed (menu: WiFi Keyboard Bridge)"
   # Also drop a clickable icon on the desktop itself: one click starts the server

@@ -61,3 +61,14 @@ def uploads_dir() -> Path:
         base = (Path(cache) if cache else Path.home() / ".cache") / "wifi-keyboard-bridge" / "files"
     base.mkdir(parents=True, exist_ok=True)
     return base
+
+
+def download_dir() -> Path:
+    """Where files pulled from the phone are saved (the user's Downloads)."""
+    override = os.environ.get("WKB_DOWNLOAD_DIR")
+    if override:
+        base = Path(override)
+    else:
+        base = Path.home() / "Downloads" / "wkb"
+    base.mkdir(parents=True, exist_ok=True)
+    return base

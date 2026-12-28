@@ -58,6 +58,9 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.old_env = os.environ.get("WKB_CONFIG_DIR")
         os.environ["WKB_CONFIG_DIR"] = self.tmp.name
+        self.old_envs = {k: os.environ.get(k) for k in ("WKB_UPLOADS_DIR", "WKB_DOWNLOAD_DIR")}
+        os.environ["WKB_UPLOADS_DIR"] = os.path.join(self.tmp.name, "uploads")
+        os.environ["WKB_DOWNLOAD_DIR"] = os.path.join(self.tmp.name, "downloads")
         self.hostname = "wkb-test"
         self.cert = Path(self.tmp.name) / "cert.pem"
         self.key = Path(self.tmp.name) / "key.pem"
@@ -86,6 +89,11 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             os.environ.pop("WKB_CONFIG_DIR", None)
         else:
             os.environ["WKB_CONFIG_DIR"] = self.old_env
+        for key, value in self.old_envs.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
         self.tmp.cleanup()
 
     # -- helpers -------------------------------------------------------------
@@ -269,6 +277,65 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         reply = await self.read(reader)
         self.assertEqual(reply["code"], "bad_request")
         self.assertFalse(any(op[0] == "file" for op in self.injector.executed))
+        writer.close()
+
+    TINY_JPEG_B64 = (
+        "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/"
+        "2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCAAEAAQDASIAAhEBAxEB/8QA"
+        "HwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2Jy"
+        "ggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5"
+        "usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQD"
+        "BAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVm"
+        "Z2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/"
+        "9oADAMBAAIRAxEAPwDnqKKKok//2Q=="
+    )
+
+    async def test_screen_frame_is_stored(self):
+        reader, writer = await self._auth()
+        await self.send(writer, {"t": "screen", "w": 4, "h": 4, "d": self.TINY_JPEG_B64})
+        self.assertTrue(await self.wait_for(lambda: self.server.status()["screen"]["ts"] > 0))
+        screen = self.server.status()["screen"]
+        self.assertEqual((screen["w"], screen["h"]), (4, 4))
+        data = Path(screen["jpeg"]).read_bytes()
+        self.assertTrue(data.startswith(b"\xff\xd8"), "stored frame is not a JPEG")
+        self.assertNotEqual(screen["png"], "", "no viewable PNG was produced")
+        writer.close()
+
+    async def test_phone_info_and_file_requests(self):
+        reader, writer = await self._auth()
+        await self.send(
+            writer,
+            {"t": "info", "model": "Pixel 8", "android": "15", "battery": 77, "charging": True, "free": 1, "total": 2},
+        )
+        self.assertTrue(await self.wait_for(lambda: self.server.status()["phone"].get("model") == "Pixel 8"))
+        self.assertTrue(self.server.status()["phone"]["charging"])
+
+        # list request: the server asks the phone, the phone answers
+        listing = asyncio.create_task(asyncio.to_thread(control_request, {"cmd": "phone_ls", "kind": "images"}))
+        request = await self.read(reader)
+        self.assertEqual(request["t"], "req")
+        self.assertEqual(request["what"], "ls")
+        self.assertEqual(request["kind"], "images")
+        await self.send(
+            writer,
+            {"t": "res", "id": request["id"], "files": [{"name": "a.jpg", "size": 3, "key": "content://x/1"}]},
+        )
+        reply = await listing
+        self.assertTrue(reply["ok"])
+        self.assertEqual(reply["files"][0]["name"], "a.jpg")
+
+        # download request: the phone streams the bytes
+        download = asyncio.create_task(
+            asyncio.to_thread(control_request, {"cmd": "phone_get", "key": "content://x/1", "name": "a.jpg"})
+        )
+        request = await self.read(reader)
+        self.assertEqual(request["what"], "get")
+        await self.send(writer, {"t": "fdata", "id": request["id"], "d": base64.b64encode(b"JPEGDATA").decode()})
+        await self.send(writer, {"t": "rend", "id": request["id"]})
+        reply = await download
+        self.assertTrue(reply["ok"], reply)
+        self.assertEqual(Path(reply["path"]).name, "a.jpg")
+        self.assertEqual(Path(reply["path"]).read_bytes(), b"JPEGDATA")
         writer.close()
 
     async def test_rapid_typing_is_coalesced(self):

@@ -10,6 +10,8 @@ from . import keymap
 MAX_TEXT_LENGTH = 16000
 MAX_BACKSPACES = 200
 MAX_FRAME_BYTES = 64 * 1024
+# Screen frames and phone-to-laptop file chunks are bigger than input frames.
+MAX_LARGE_FRAME_BYTES = 600 * 1024
 
 VALID_INPUT_MODES = ("auto", "ctrl+v", "ctrl+shift+v", "keystrokes")
 
@@ -22,9 +24,9 @@ def encode(message: dict[str, Any]) -> bytes:
     return (json.dumps(message, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
 
 
-def decode(line: bytes | str) -> dict[str, Any]:
+def decode(line: bytes | str, max_bytes: int | None = None) -> dict[str, Any]:
     if isinstance(line, bytes):
-        if len(line) > MAX_FRAME_BYTES:
+        if len(line) > (max_bytes or MAX_FRAME_BYTES):
             raise ProtocolError("frame too large")
         try:
             line = line.decode("utf-8")
