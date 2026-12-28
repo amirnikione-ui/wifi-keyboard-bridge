@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.2.1 — touch control of the phone from the laptop panel
+
+### Added
+- **Remote touch (control the phone screen):** the phone runs an
+  AccessibilityService (`TouchService`, `canPerformGestures`) that dispatches
+  taps and swipes received from the laptop. Enable it once on the phone under
+  Settings → Accessibility → WiFi Keyboard Bridge.
+- The GTK panel's screen view is now clickable: a click sends a tap at that
+  point of the phone screen, a drag sends a swipe — so the laptop can drive the
+  phone (and an agent can do it through the control socket:
+  `wkb` control command `phone_touch`).
+- Protocol: `req` messages carry `tap` / `swipe` with normalised coordinates;
+  the phone answers with `res` (`ok`, `reason`).
+
 ## v1.2.0 — phone screen sharing, phone panel, file pull, paste fix
 
 ### Added

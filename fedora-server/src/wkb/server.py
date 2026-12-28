@@ -651,6 +651,23 @@ class BridgeServer:
             if name == "phone_get":
                 path = await self._phone_download(str(cmd.get("key") or ""), str(cmd.get("name") or "file"))
                 return {"ok": True, "path": str(path), "size": path.stat().st_size}
+            if name == "phone_touch":
+                action = str(cmd.get("action") or "tap")
+                try:
+                    x = float(cmd.get("x", 0.0))
+                    y = float(cmd.get("y", 0.0))
+                except (TypeError, ValueError):
+                    return {"ok": False, "error": "invalid coordinates"}
+                if action == "swipe":
+                    x2 = float(cmd.get("x2", x))
+                    y2 = float(cmd.get("y2", y))
+                    reply = await self._ask_phone(
+                        "swipe", timeout=6, x=x, y=y, x2=x2, y2=y2, ms=int(cmd.get("ms") or 300)
+                    )
+                else:
+                    reply = await self._ask_phone("tap", timeout=6, x=x, y=y)
+                ok = bool(reply.get("ok"))
+                return {"ok": ok, "error": "" if ok else (reply.get("reason") or "the phone refused the touch")}
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
         return {"ok": False, "error": "unknown command"}
@@ -661,7 +678,7 @@ class BridgeServer:
             cmd = json.loads(line.decode("utf-8")) if line else {}
             if not isinstance(cmd, dict):
                 cmd = {}
-            if cmd.get("cmd") in ("phone_ls", "phone_get"):
+            if cmd.get("cmd") in ("phone_ls", "phone_get", "phone_touch"):
                 resp = await self._control_phone_command(cmd)
             else:
                 resp = self._control_command(cmd)

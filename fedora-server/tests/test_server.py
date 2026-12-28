@@ -338,6 +338,36 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(Path(reply["path"]).read_bytes(), b"JPEGDATA")
         writer.close()
 
+    async def test_phone_touch_requests(self):
+        reader, writer = await self._auth()
+        task = asyncio.create_task(
+            asyncio.to_thread(control_request, {"cmd": "phone_touch", "action": "tap", "x": 0.5, "y": 0.25})
+        )
+        request = await self.read(reader)
+        self.assertEqual((request["t"], request["what"]), ("req", "tap"))
+        self.assertAlmostEqual(request["x"], 0.5)
+        self.assertAlmostEqual(request["y"], 0.25)
+        await self.send(writer, {"t": "res", "id": request["id"], "ok": True, "reason": ""})
+        reply = await task
+        self.assertTrue(reply["ok"], reply)
+
+        task = asyncio.create_task(
+            asyncio.to_thread(
+                control_request,
+                {"cmd": "phone_touch", "action": "swipe", "x": 0.1, "y": 0.2, "x2": 0.6, "y2": 0.7, "ms": 250},
+            )
+        )
+        request = await self.read(reader)
+        self.assertEqual(request["what"], "swipe")
+        self.assertAlmostEqual(request["x2"], 0.6)
+        await self.send(
+            writer, {"t": "res", "id": request["id"], "ok": False, "reason": "accessibility service is off"}
+        )
+        reply = await task
+        self.assertFalse(reply["ok"])
+        self.assertIn("accessibility", reply["error"])
+        writer.close()
+
     async def test_rapid_typing_is_coalesced(self):
         reader, writer = await self._auth()
         for ch in "hello world":

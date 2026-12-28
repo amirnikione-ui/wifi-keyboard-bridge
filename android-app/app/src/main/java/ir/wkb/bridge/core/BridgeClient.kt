@@ -415,6 +415,11 @@ class BridgeClient(private val context: Context) {
                 val files = runCatching { bridge.listFiles(request.kind) }.getOrElse { JSONArray() }
                 writeRaw(Protocol.listReply(request.id, files))
             }
+            "tap" -> replyTouch(request.id, ir.wkb.bridge.TouchService.tap(request.x, request.y))
+            "swipe" -> replyTouch(
+                request.id,
+                ir.wkb.bridge.TouchService.swipe(request.x, request.y, request.x2, request.y2, request.ms.toLong()),
+            )
             "get" -> {
                 val input = bridge.open(request.key)
                 if (input == null) {
@@ -437,6 +442,10 @@ class BridgeClient(private val context: Context) {
                 writeRaw(Protocol.fileDone(request.id))
             }
         }
+    }
+
+    private fun replyTouch(id: String, ok: Boolean) {
+        writeRaw(Protocol.touchReply(id, ok, if (ok) "" else "accessibility service is off"))
     }
 
     /** Sends the phone's hardware info (shown in the laptop panel). */

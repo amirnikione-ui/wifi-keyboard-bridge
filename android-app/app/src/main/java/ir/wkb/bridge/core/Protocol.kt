@@ -13,7 +13,17 @@ sealed interface ServerMessage {
     data class Ok(val server: String) : ServerMessage
     data object Pong : ServerMessage
     data class Error(val code: String, val message: String) : ServerMessage
-    data class Request(val id: String, val what: String, val kind: String, val key: String) : ServerMessage
+    data class Request(
+        val id: String,
+        val what: String,
+        val kind: String,
+        val key: String,
+        val x: Float = 0f,
+        val y: Float = 0f,
+        val x2: Float = 0f,
+        val y2: Float = 0f,
+        val ms: Int = 300,
+    ) : ServerMessage
     data class Unknown(val type: String) : ServerMessage
 }
 
@@ -92,6 +102,9 @@ object Protocol {
 
     fun fileDone(id: String): String = JSONObject().put("t", "rend").put("id", id).toString()
 
+    fun touchReply(id: String, ok: Boolean, reason: String = ""): String =
+        JSONObject().put("t", "res").put("id", id).put("ok", ok).put("reason", reason).toString()
+
     fun pair(code: String, deviceName: String): String =
         JSONObject().put("t", "pair").put("code", code).put("name", deviceName).toString()
 
@@ -121,6 +134,11 @@ object Protocol {
                 what = o.optString("what"),
                 kind = o.optString("kind"),
                 key = o.optString("key"),
+                x = o.optDouble("x", 0.0).toFloat(),
+                y = o.optDouble("y", 0.0).toFloat(),
+                x2 = o.optDouble("x2", 0.0).toFloat(),
+                y2 = o.optDouble("y2", 0.0).toFloat(),
+                ms = o.optInt("ms", 300),
             )
             else -> ServerMessage.Unknown(o.optString("t"))
         }
