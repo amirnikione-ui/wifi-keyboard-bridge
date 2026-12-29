@@ -1,5 +1,26 @@
 # Changelog
 
+## v1.5.0 — organised home menu, live voice typing, floating mic button
+
+### Added
+- **Home menu with bottom navigation:** a hub screen (وصل/قطع، ابزارها در یک نگاه)
+  and three tabs: خانه / تایپ / صدا. All features (live typing, voice-to-text,
+  floating button, screen sharing, settings) are reachable from one place.
+- **Live voice typing:** the tinyasr streaming session (`session_push` /
+  `session_finish`) now feeds words while you speak — tentative words show as a
+  faded tail and turn final at pauses, so text is typed in real time instead of
+  after the recording ends. New tab «صدا» has the big mic button, the live text
+  and the bubble switch.
+- **Floating mic button (دکمهٔ شناور):** a small draggable bubble that stays on
+  top of other apps (`VoiceBubbleService`, overlay + foreground service). Tap →
+  speak → words appear live in the focused field of the app underneath, via the
+  accessibility service (rewrites the field with committed + pending words, so
+  the tentative tail is replaced as it firms up). Requires draw-over-apps
+  permission, the accessibility service and mic permission (all requested from
+  the app).
+- JNI: streaming session entry points (`nativeSessionNew/Push/Finish/Free`) and
+  unit tests for the live event parser.
+
 ## v1.4.0 — offline voice typing in the app + a «تایپ صوتی آفلاین» shortcut
 
 ### Added

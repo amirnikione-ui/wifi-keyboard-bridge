@@ -4,4 +4,11 @@
     <string name="accessibility_description">لمس از راه دور صفحهٔ گوشی از لپ‌تاپ (پنل گوشی) و تایپ صوتی در برنامه‌های گوشی</string>
     <string name="voice_type_label">تایپ صوتی آفلاین</string>
     <string name="voice_type_copied">متن کپی شد — برای تایپ در برنامه‌ها دسترس‌پذیری را روشن کن</string>
+    <string name="voiceTypeNeedService">برای تایپ در برنامه‌ها: تنظیمات ← دسترس‌پذیری ← WiFi Keyboard Bridge را روشن کن</string>
+    <string name="bubble_notification_channel">دکمهٔ شناور گفتار</string>
+    <string name="bubble_notification_title">دکمهٔ شناور گفتار روشن است</string>
+    <string name="bubble_notification_text">برای شروع/توقف، روی دکمهٔ شناور بزن</string>
+    <string name="bubble_content_description">دکمهٔ شناور گفتار به متن</string>
+    <string name="bubble_need_mic">برای گفتار به متن اول اجازهٔ ضبط صدا را در اپ بده</string>
+    <string name="bubble_need_model">مدل گفتار بارگذاری نشد؛ اپ را باز کن تا آماده شود</string>
 </resources>

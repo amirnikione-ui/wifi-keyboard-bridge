@@ -102,6 +102,61 @@ Java_ir_wkb_bridge_core_TinyAsr_nativeTranscribe(
     return result;
 }
 
+/* ---- live (streaming) sessions for real-time voice typing ---- */
+
+JNIEXPORT jlong JNICALL
+Java_ir_wkb_bridge_core_TinyAsr_nativeSessionNew(JNIEnv *env, jclass cls, jlong handle, jstring jlang) {
+    (void)cls;
+    tinyasr_models *m = (tinyasr_models *)(intptr_t)handle;
+    if (!m) {
+        throw_runtime(env, "speech model is not loaded");
+        return 0;
+    }
+    const char *lang = (*env)->GetStringUTFChars(env, jlang, NULL);
+    char err[512] = {0};
+    tinyasr_session *s = tinyasr_session_new(m, lang, NULL, 0, 0, err, sizeof err);
+    if (lang) (*env)->ReleaseStringUTFChars(env, jlang, lang);
+    if (!s) {
+        throw_runtime(env, err);
+        return 0;
+    }
+    return (jlong)(intptr_t)s;
+}
+
+JNIEXPORT jstring JNICALL
+Java_ir_wkb_bridge_core_TinyAsr_nativeSessionPush(JNIEnv *env, jclass cls, jlong session, jfloatArray pcm) {
+    (void)cls;
+    tinyasr_session *s = (tinyasr_session *)(intptr_t)session;
+    if (!s) return NULL;
+    jsize n = (*env)->GetArrayLength(env, pcm);
+    if (n <= 0) return NULL;
+    float *samples = (float *)malloc((size_t)n * sizeof(float));
+    if (!samples) return NULL;
+    (*env)->GetFloatArrayRegion(env, pcm, 0, n, samples);
+    const char *events = tinyasr_session_push(s, samples, (size_t)n);
+    free(samples);
+    if (!events) return NULL;
+    return (*env)->NewStringUTF(env, events);
+}
+
+JNIEXPORT jstring JNICALL
+Java_ir_wkb_bridge_core_TinyAsr_nativeSessionFinish(JNIEnv *env, jclass cls, jlong session) {
+    (void)cls;
+    tinyasr_session *s = (tinyasr_session *)(intptr_t)session;
+    if (!s) return NULL;
+    const char *events = tinyasr_session_finish(s);
+    if (!events) return NULL;
+    return (*env)->NewStringUTF(env, events);
+}
+
+JNIEXPORT void JNICALL
+Java_ir_wkb_bridge_core_TinyAsr_nativeSessionFree(JNIEnv *env, jclass cls, jlong session) {
+    (void)env;
+    (void)cls;
+    tinyasr_session *s = (tinyasr_session *)(intptr_t)session;
+    if (s) tinyasr_session_free(s);
+}
+
 JNIEXPORT void JNICALL
 Java_ir_wkb_bridge_core_TinyAsr_nativeFree(JNIEnv *env, jclass cls, jlong handle) {
     (void)env;

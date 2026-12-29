@@ -4,6 +4,7 @@ import android.app.Application
 import ir.wkb.bridge.core.BridgeClient
 import ir.wkb.bridge.core.DiscoveryManager
 import ir.wkb.bridge.core.PhoneBridge
+import ir.wkb.bridge.core.LiveVoice
 import ir.wkb.bridge.core.TinyAsr
 import kotlin.concurrent.thread
 
@@ -14,10 +15,13 @@ class WkbApplication : Application() {
         private set
     lateinit var asr: TinyAsr
         private set
+    lateinit var liveVoice: LiveVoice
+        private set
 
     override fun onCreate() {
         super.onCreate()
         asr = TinyAsr(this)
+        liveVoice = LiveVoice(this, asr)
         client = BridgeClient(this)
         client.phone = PhoneBridge(this)
         client.voiceEngine = asr

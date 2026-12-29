@@ -7,6 +7,9 @@ import android.content.res.AssetManager
  * On-device Persian speech recognition: the tinyasr engine (compiled for
  * Android) plus the bundled fa model, so voice typing works fully offline.
  */
+/** One engine event: words that are final now plus the unfinished tail. */
+data class LiveEvents(val commit: String, val partial: String)
+
 class TinyAsr(context: Context) {
     private val assets: AssetManager = context.applicationContext.assets
     private val lock = Any()
@@ -38,12 +41,7 @@ class TinyAsr(context: Context) {
     fun transcribe(pcm16: ByteArray, lang: String = DEFAULT_LANG): String {
         if (pcm16.size < 3200) return ""
         if (!load()) return ""
-        val samples = FloatArray(pcm16.size / 2)
-        for (i in samples.indices) {
-            val lo = pcm16[2 * i].toInt() and 0xFF
-            val hi = pcm16[2 * i + 1].toInt()
-            samples[i] = ((hi shl 8) or lo).toFloat() / 32768f
-        }
+        val samples = toFloats(pcm16)
         val raw = try {
             synchronized(lock) { nativeTranscribe(handle, lang, samples) }
         } catch (e: Throwable) {
@@ -51,6 +49,58 @@ class TinyAsr(context: Context) {
             ""
         } ?: ""
         return parsePieces(raw)
+    }
+
+    // ---------------------------------------------------------------- live sessions
+
+    /** Starts a streaming session: text comes out while the audio is still arriving. */
+    fun sessionStart(lang: String = DEFAULT_LANG): Long {
+        if (!load()) return 0L
+        return try {
+            synchronized(lock) { nativeSessionNew(handle, lang) }
+        } catch (e: Throwable) {
+            lastError = e.message ?: e.javaClass.simpleName
+            0L
+        }
+    }
+
+    /** Feeds one chunk of 16 kHz mono s16le PCM; returns the engine event JSON if any. */
+    fun sessionPush(session: Long, pcm16: ByteArray): String? {
+        if (session == 0L || pcm16.size < 2) return null
+        val samples = toFloats(pcm16)
+        return try {
+            synchronized(lock) { nativeSessionPush(session, samples) }
+        } catch (e: Throwable) {
+            lastError = e.message ?: e.javaClass.simpleName
+            null
+        }
+    }
+
+    fun sessionFinish(session: Long): String? {
+        if (session == 0L) return null
+        return try {
+            synchronized(lock) { nativeSessionFinish(session) }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun sessionFree(session: Long) {
+        if (session == 0L) return
+        try {
+            synchronized(lock) { nativeSessionFree(session) }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun toFloats(pcm16: ByteArray, count: Int = pcm16.size / 2): FloatArray {
+        val samples = FloatArray(count)
+        for (i in samples.indices) {
+            val lo = pcm16[2 * i].toInt() and 0xFF
+            val hi = pcm16[2 * i + 1].toInt()
+            samples[i] = ((hi shl 8) or lo).toFloat() / 32768f
+        }
+        return samples
     }
 
     fun release() = synchronized(lock) {
@@ -74,6 +124,7 @@ class TinyAsr(context: Context) {
         }
 
         private val TEXT_FIELD = Regex("\"text\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+        private val TYPE_FIELD = Regex("\"type\"\\s*:\\s*\"([a-z]+)\"")
 
         /** Turns the engine's JSON piece lines into one spaced string. */
         fun parsePieces(raw: String): String {
@@ -119,6 +170,61 @@ class TinyAsr(context: Context) {
             return out.toString()
         }
 
+        /** Splits one engine event line into committed text and the open (not final) tail. */
+        fun parseEvents(raw: String?): LiveEvents {
+            if (raw.isNullOrBlank()) return LiveEvents("", "")
+            val commit = StringBuilder()
+            val partial = StringBuilder()
+            var i = 0
+            while (i < raw.length) {
+                val start = raw.indexOf('{', i)
+                if (start < 0) break
+                var depth = 0
+                var end = start
+                var j = start
+                while (j < raw.length) {
+                    val c = raw[j]
+                    if (c == '{') depth++
+                    if (c == '}') {
+                        depth--
+                        if (depth == 0) {
+                            end = j
+                            break
+                        }
+                    }
+                    j++
+                }
+                val event = raw.substring(start, if (end > start) end + 1 else raw.length)
+                val type = typeOf(event)
+                val texts = textsOf(event)
+                if (type == "commit") {
+                    if (texts.isNotEmpty()) {
+                        if (commit.isNotEmpty()) commit.append(' ')
+                        commit.append(texts.joinToString(" "))
+                    }
+                } else if (type == "partial" || type == "replace") {
+                    partial.setLength(0)
+                    partial.append(texts.joinToString(" "))
+                }
+                i = end + 1
+            }
+            return LiveEvents(commit.toString().trim(), partial.toString().trim())
+        }
+
+        private fun typeOf(event: String): String {
+            val match = TYPE_FIELD.find(event) ?: return ""
+            return match.groupValues[1]
+        }
+
+        private fun textsOf(event: String): List<String> {
+            val out = ArrayList<String>()
+            for (match in TEXT_FIELD.findAll(event)) {
+                val text = unescape(match.groupValues[1]).trim()
+                if (text.isNotEmpty()) out.add(text)
+            }
+            return out
+        }
+
         @JvmStatic
         private external fun nativeLoad(asr: ByteArray, vad: ByteArray): Long
 
@@ -127,5 +233,17 @@ class TinyAsr(context: Context) {
 
         @JvmStatic
         private external fun nativeFree(handle: Long)
+
+        @JvmStatic
+        private external fun nativeSessionNew(handle: Long, lang: String): Long
+
+        @JvmStatic
+        private external fun nativeSessionPush(session: Long, pcm: FloatArray): String?
+
+        @JvmStatic
+        private external fun nativeSessionFinish(session: Long): String?
+
+        @JvmStatic
+        private external fun nativeSessionFree(session: Long)
     }
 }
