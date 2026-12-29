@@ -18,23 +18,43 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
+
+/** Result of one recording: the recognized text, or a short error reason. */
+data class Transcript(val text: String, val error: String = "")
 
 /**
- * Streams the phone microphone to the laptop while the mic button is held:
- * 16 kHz mono 16-bit PCM in 100 ms chunks, so the server can run tinyasr and
- * type the Persian transcript into whatever is focused there.
+ * Records the phone microphone (16 kHz mono 16-bit PCM).
+ *
+ * When the on-device tinyasr engine is loaded the audio stays on the phone and
+ * is transcribed offline; otherwise it is streamed to the laptop, which runs
+ * its own tinyasr copy and types the transcript there.
  */
-class VoiceInput(private val context: Context, private val client: BridgeClient) {
+class VoiceInput(
+    private val context: Context,
+    private val client: BridgeClient?,
+    private val engine: TinyAsr?,
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
     private var recorder: AudioRecord? = null
+    private val buffer = ByteArrayOutputStream()
+    private var local = false
 
     private val _active = MutableStateFlow(false)
     val active: StateFlow<Boolean> = _active.asStateFlow()
 
+    private val _result = MutableStateFlow<Transcript?>(null)
+
+    /** Last offline transcript; null once consumed. */
+    val result: StateFlow<Transcript?> = _result.asStateFlow()
+
     fun hasPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
+
+    /** True when transcription runs on the phone without any connection. */
+    val offline: Boolean get() = engine?.ready == true
 
     @SuppressLint("MissingPermission")
     fun start(): Boolean {
@@ -61,18 +81,25 @@ class VoiceInput(private val context: Context, private val client: BridgeClient)
             rec.release()
             return false
         }
+        buffer.reset()
+        local = engine?.ready == true
         recorder = rec
         _active.value = true
-        client.sendVoiceStart()
+        _result.value = null
+        if (!local) client?.sendVoiceStart()
         val target = rec
         job = scope.launch {
-            val buffer = ByteArray(CHUNK_BYTES)
+            val chunk = ByteArray(CHUNK_BYTES)
             try {
                 while (isActive) {
-                    val read = target.read(buffer, 0, buffer.size)
+                    val read = target.read(chunk, 0, chunk.size)
                     if (read <= 0) continue
-                    val chunk = if (read == buffer.size) buffer else buffer.copyOf(read)
-                    client.sendVoiceChunk(Base64.encodeToString(chunk, Base64.NO_WRAP))
+                    if (local) {
+                        buffer.write(chunk, 0, read)
+                    } else {
+                        val slice = if (read == chunk.size) chunk else chunk.copyOf(read)
+                        client?.sendVoiceChunk(Base64.encodeToString(slice, Base64.NO_WRAP))
+                    }
                 }
             } finally {
                 runCatching { target.release() }
@@ -92,7 +119,17 @@ class VoiceInput(private val context: Context, private val client: BridgeClient)
         if (rec != null) {
             runCatching { rec.stop() }
         }
-        client.sendVoiceStop()
+        if (local) {
+            val pcm = buffer.toByteArray()
+            buffer.reset()
+            scope.launch {
+                val text = engine?.transcribe(pcm).orEmpty()
+                val error = if (text.isEmpty()) (engine?.error?.ifEmpty { null } ?: "empty") else ""
+                _result.value = Transcript(text, error)
+            }
+        } else {
+            client?.sendVoiceStop()
+        }
     }
 
     fun toggle(): Boolean {
@@ -101,6 +138,10 @@ class VoiceInput(private val context: Context, private val client: BridgeClient)
             return false
         }
         return start()
+    }
+
+    fun clearResult() {
+        _result.value = null
     }
 
     companion object {

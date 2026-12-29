@@ -45,7 +45,9 @@ fun WkbApp(app: WkbApplication) {
     val stats by app.client.stats.collectAsState()
     val servers by app.discovery.servers.collectAsState()
     val logLines by app.client.connectionLog.collectAsState()
-    val heard by app.client.heard.collectAsState()
+    val serverHeard by app.client.heard.collectAsState()
+    val localTranscript by app.client.voice.result.collectAsState()
+    val heard = serverHeard ?: localTranscript?.let { ir.wkb.bridge.core.ServerMessage.Heard(it.text, it.error) }
     val voiceActive by app.client.voice.active.collectAsState()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -78,6 +80,13 @@ fun WkbApp(app: WkbApplication) {
     }
     LaunchedEffect(Unit) {
         app.client.autoConnectLast()
+    }
+    // Offline transcripts stay on the phone; while connected they also go to the laptop.
+    LaunchedEffect(localTranscript) {
+        val transcript = localTranscript ?: return@LaunchedEffect
+        if (transcript.text.isNotEmpty() && state is ConnectionState.Connected) {
+            app.client.sendText(transcript.text)
+        }
     }
     LaunchedEffect(servers) {
         app.client.autoConnect(servers)
@@ -153,7 +162,11 @@ fun WkbApp(app: WkbApplication) {
                             voiceActive = voiceActive,
                             onVoiceToggle = { app.client.voice.toggle() },
                             heard = heard,
-                            onHeardConsumed = { app.client.clearHeard() },
+                            onHeardConsumed = {
+                                app.client.clearHeard()
+                                app.client.voice.clearResult()
+                            },
+                            offlineVoice = app.asr.ready,
                         )
 
                         else -> ConnectScreen(

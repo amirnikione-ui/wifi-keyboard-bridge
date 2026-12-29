@@ -91,6 +91,15 @@ data class WkbStrings(
     val voiceListening: String,
     val voiceThinking: String,
     val voiceFailed: String,
+    val voiceOffline: String,
+    val voiceTypeTitle: String,
+    val voiceTypeHint: String,
+    val voiceTypeStop: String,
+    val voiceTypeStart: String,
+    val voiceTypeEmpty: String,
+    val voiceTypeCopied: String,
+    val voiceTypeNeedService: String,
+    val voiceTypeTranscribing: String,
     val screenSharing: String,
 )
 
@@ -183,6 +192,15 @@ val FaStrings = WkbStrings(
     voiceListening = "در حال شنیدن… بگویید تا تایپ شود",
     voiceThinking = "در حال تبدیل گفتار…",
     voiceFailed = "تبدیل گفتار ناموفق بود",
+    voiceOffline = "آفلاین — روی گوشی",
+    voiceTypeTitle = "تایپ صوتی آفلاین",
+    voiceTypeHint = "صحبت کن؛ متن در همان جایی که تایپ می‌کردی نوشته می‌شود",
+    voiceTypeStop = "پایان ضبط",
+    voiceTypeStart = "شروع ضبط",
+    voiceTypeEmpty = "چیزی شنیده نشد؛ دوباره امتحان کن",
+    voiceTypeCopied = "متن در کلیپ‌بورد کپی شد",
+    voiceTypeNeedService = "برای تایپ در برنامه‌ها: تنظیمات ← دسترس‌پذیری ← WiFi Keyboard Bridge را روشن کن",
+    voiceTypeTranscribing = "در حال تبدیل گفتار…",
     screenSharing = "اشتراک صفحه فعال",
 )
 
@@ -275,6 +293,15 @@ val EnStrings = WkbStrings(
     voiceListening = "Listening… speak and it gets typed",
     voiceThinking = "Transcribing…",
     voiceFailed = "Speech recognition failed",
+    voiceOffline = "Offline — on the phone",
+    voiceTypeTitle = "Offline voice typing",
+    voiceTypeHint = "Speak; the text is written where you were typing",
+    voiceTypeStop = "Stop recording",
+    voiceTypeStart = "Start recording",
+    voiceTypeEmpty = "Nothing was heard; try again",
+    voiceTypeCopied = "Text copied to the clipboard",
+    voiceTypeNeedService = "To type into apps: Settings → Accessibility → WiFi Keyboard Bridge",
+    voiceTypeTranscribing = "Transcribing…",
     screenSharing = "Sharing screen",
 )
 

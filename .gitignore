@@ -11,6 +11,10 @@ build/
 *.aab
 *.tar.gz
 
+# Generated native engine + bundled speech model (fetch/build with scripts/build-tinyasr-android.sh)
+android-app/app/src/main/jniLibs/
+android-app/app/src/main/assets/models/
+
 # Android / Gradle
 android-app/.gradle/
 android-app/.idea/

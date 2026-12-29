@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">WiFi Keyboard Bridge</string>
-    <string name="accessibility_description">اجازهٔ لمس از راه دور صفحهٔ گوشی از لپ‌تاپ (پنل گوشی)</string>
+    <string name="accessibility_description">لمس از راه دور صفحهٔ گوشی از لپ‌تاپ (پنل گوشی) و تایپ صوتی در برنامه‌های گوشی</string>
+    <string name="voice_type_label">تایپ صوتی آفلاین</string>
+    <string name="voice_type_copied">متن کپی شد — برای تایپ در برنامه‌ها دسترس‌پذیری را روشن کن</string>
 </resources>

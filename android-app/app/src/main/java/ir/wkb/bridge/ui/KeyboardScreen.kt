@@ -115,6 +115,7 @@ fun KeyboardScreen(
     onSendFile: (String, String, ByteArray) -> Unit = { _, _, _ -> },
     mouseSpeed: Float = 1f,
     voiceActive: Boolean = false,
+    offlineVoice: Boolean = false,
     onVoiceToggle: () -> Unit = {},
     heard: ServerMessage.Heard? = null,
     onHeardConsumed: () -> Unit = {},
@@ -490,7 +491,11 @@ fun KeyboardScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            if (voiceActive) strings.voiceListening else strings.voiceThinking,
+                            when {
+                                voiceActive && offlineVoice -> strings.voiceListening + " · " + strings.voiceOffline
+                                voiceActive -> strings.voiceListening
+                                else -> strings.voiceThinking
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )

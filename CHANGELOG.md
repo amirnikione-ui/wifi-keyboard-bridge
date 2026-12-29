@@ -1,5 +1,28 @@
 # Changelog
 
+## v1.4.0 — offline voice typing in the app + a «تایپ صوتی آفلاین» shortcut
+
+### Added
+- **On-device speech recognition:** the APK now ships the tinyasr engine
+  (`libtinyasr_jni.so`, arm64-v8a) and the Persian model (`fa.tzf` +
+  `silero_vad.onnx`) as assets. The mic button transcribes on the phone itself —
+  no laptop and no network needed — and the result still lands in the live field
+  (and on the laptop while connected). If the engine cannot load, the app falls
+  back to the server-side transcription added in 1.3.0.
+- **«تایپ صوتی آفلاین» launcher icon:** a second icon in the app list that
+  records your voice, transcribes offline and types the text into whatever field
+  is focused in the app you came from. It uses the accessibility service
+  (clipboard paste into the focused editable field); when the service is off the
+  text stays on the clipboard and a toast explains how to enable it.
+- `scripts/build-tinyasr-android.sh`: cross-compiles tinyasr for
+  `aarch64-linux-android` and links `android-app/app/src/main/jni/tinyasr_jni.c`.
+- JNI bridge (`TinyAsr.kt`) with unit tests for the piece-joining parser.
+
+### Changed
+- The accessibility config now retrieves window content, so the service can
+  find the focused text field.
+- Live tab shows «آفلاین — روی گوشی» while transcribing locally.
+
 ## v1.3.0 — voice-to-text (tinyasr), cleaner live tab
 
 ### Added

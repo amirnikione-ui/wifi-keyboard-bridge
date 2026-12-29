@@ -36,6 +36,20 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".VoiceTypeActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|smallestScreenSize"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/voice_type_label"
+            android:taskAffinity=""
+            android:windowSoftInputMode="stateAlwaysHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".ScreenShareService"
             android:exported="false"

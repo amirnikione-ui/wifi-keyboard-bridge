@@ -87,8 +87,11 @@ class BridgeClient(private val context: Context) {
     /** Last transcript (or failure) the laptop produced for the recorded voice. */
     val heard: StateFlow<ServerMessage.Heard?> = _heard.asStateFlow()
 
-    /** Streams the microphone to the laptop while the mic button is held. */
-    val voice: VoiceInput by lazy { VoiceInput(context.applicationContext, this) }
+    /** On-device speech engine (offline voice typing); set by the Application. */
+    var voiceEngine: TinyAsr? = null
+
+    /** Streams the microphone while the mic button is held. */
+    val voice: VoiceInput by lazy { VoiceInput(context.applicationContext, this, voiceEngine) }
 
     @Volatile
     private var session: Session? = null

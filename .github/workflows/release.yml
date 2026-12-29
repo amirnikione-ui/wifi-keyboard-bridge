@@ -37,6 +37,20 @@ jobs:
           else
             echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not set; the release APK will be debug-signed"
           fi
+      - name: Install Rust toolchain with the Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Build the tinyasr engine for Android (offline voice typing)
+        run: bash scripts/build-tinyasr-android.sh
+      - name: Bundle the Persian speech model in the APK assets
+        run: |
+          mkdir -p android-app/app/src/main/assets/models
+          cd android-app/app/src/main/assets/models
+          base=https://raw.githubusercontent.com/dkaraush/tinyasr/main/models
+          curl -fsSL -o fa.tzf.gz "$base/fa.tzf.gz" && gunzip -f fa.tzf.gz
+          curl -fsSL -o silero_vad.onnx.gz "$base/silero_vad.onnx.gz" && gunzip -f silero_vad.onnx.gz
+          ls -lh
       - name: Unit tests + build
         working-directory: android-app
         env:
